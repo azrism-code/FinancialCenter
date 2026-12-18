@@ -115,7 +115,7 @@ async function mayaHistory(symbol) {
   const payload={pageSize:20,pageNumber:1,period:4,fromDate:from.toISOString(),toDate:now.toISOString()};
   const cache=typeof caches!=='undefined'?caches.default:null, key=new Request(url+'?from='+from.toISOString().slice(0,10));
   if(cache){const found=await cache.match(key);if(found)return parseMayaHistory(await found.text(),symbol);}
-  let response;try{response=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json',Accept:'text/csv'},body:JSON.stringify(payload),signal:AbortSignal.timeout(15000)});}catch{throw new MarketError('unavailable');}
+  let response;try{response=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json;charset=UTF-8',Accept:'text/csv',Origin:'https://maya.tase.co.il',Referer:'https://maya.tase.co.il/','Accept-Language':'he-IL','User-Agent':'Mozilla/5.0 (Macintosh; Intel Mac OS X 14_5) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.4 Safari/605.1.15'},body:JSON.stringify(payload),signal:AbortSignal.timeout(15000)});}catch{throw new MarketError('unavailable');}
   if(!response.ok)throw new MarketError(response.status===429?'rate_limit':'upstream_error',response.status);
   const csv=await response.text(), points=parseMayaHistory(csv,symbol);
   if(!points.length)throw new MarketError('missing_quote');
