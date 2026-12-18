@@ -2,12 +2,15 @@
 (() => {
   let uid='', generation=0, running=null, refreshed=0;
   const pending=new Set(), failures=new Map(), controllers=new Set();
-  const labels={auto:'אוטומטי',yahoo:'Yahoo',tiingo:'Tiingo'};
+  const labels={auto:'אוטומטי',yahoo:'Yahoo',tiingo:'Tiingo',tase:'בורסת ת״א · מניות וקרנות'};
   const errors={missing_token:'חסר טוקן Tiingo במכשיר הזה',invalid_token:'טוקן Tiingo אינו תקף',rate_limit:'מכסת הבקשות הושגה; נסה מאוחר יותר',access_denied:'הספק דחה את החיבור',unsupported_symbol:'הסימול אינו נתמך בספק',intraday_unavailable:'גרף תוך יומי אינו זמין בספק זה',missing_quote:'לא התקבל שער',invalid_response:'התקבלה תשובה לא תקינה',unavailable:'אין חיבור לספק',upstream_error:'שגיאה אצל ספק הנתונים'};
   const storage=name=>`financial-center-tiingo-${name}-${uid}`;
   const token=()=>localStorage.getItem(storage('token')) || '';
   const relay=()=>localStorage.getItem(storage('relay')) || 'https://financial-center-quotes.azrism.workers.dev/';
-  const preference=()=>['auto','yahoo','tiingo'].includes(book.marketProvider)?book.marketProvider:'auto';
+  const preference=()=>['auto','yahoo','tiingo','tase'].includes(book.marketProvider)?book.marketProvider:'auto';
+  const isIsraeli=symbol=>/^\d{6,8}$/.test(symbol);
+  const marketId=item=>item.currency==='ILA'&&isIsraeli(String(item.sourceSecurityNumber||''))?String(item.sourceSecurityNumber):item.symbol;
+  const localItem=item=>isIsraeli(marketId(item));
   const message=code=>errors[code] || 'לא ניתן לעדכן נתונים';
   const status=text=>{quoteStatus=text;render();};
   const current=(g,portfolio)=>g===generation&&remoteReady&&state===portfolio;
@@ -24,6 +27,11 @@
     } finally{clearTimeout(timer);controllers.delete(controller);}
   }
   async function market(symbols,chosen=preference()) {
+    if(chosen==='auto' && symbols.some(isIsraeli)){
+      const local=symbols.filter(isIsraeli),other=symbols.filter(s=>!isIsraeli(s));
+      const results=await Promise.all([query('market',{symbols:local.join(',')},'tase').catch(e=>({quotes:[],errors:local.map(symbol=>({symbol,code:e.code||'unavailable'}))})),other.length?market(other,'auto'):Promise.resolve({quotes:[],errors:[]})]);
+      return {quotes:results.flatMap(r=>r.quotes||[]),errors:results.flatMap(r=>r.errors||[])};
+    }
     const first=chosen==='auto'?'yahoo':chosen;
     let data;try{data=await query('market',{symbols:symbols.join(',')},first);}catch(e){data={quotes:[],errors:symbols.map(symbol=>({symbol,code:e.code||'unavailable'}))};}
     if(chosen==='auto'&&token()&&data.errors?.length) {
@@ -53,10 +61,10 @@
     try {
       for(let i=0;i<items.length;i+=8) {
         if(!current(g,portfolio))return;
-        const batch=items.slice(i,i+8),result=await market(batch.map(x=>x.symbol),selectedProvider);
+        const batch=items.slice(i,i+8),result=await market(batch.map(marketId),selectedProvider);
         if(!current(g,portfolio))return;
         const bySymbol=new Map(result.quotes.map(q=>[q.symbol,q]));
-        for(const item of batch){if(!portfolio.items.includes(item))continue;const q=bySymbol.get(item.symbol);if(q&&applyQuote(item,q)){updated++;if(q.fallback)fallback++;}else{const code=result.errors.find(e=>e.symbol===item.symbol)?.code||'missing_quote';item.quoteError=message(code);failed.push({symbol:item.symbol,code});}}
+        for(const item of batch){if(!portfolio.items.includes(item))continue;const q=bySymbol.get(marketId(item));if(q&&applyQuote(item,q)){updated++;if(q.fallback)fallback++;}else{const code=result.errors.find(e=>e.symbol===marketId(item))?.code||'missing_quote';item.quoteError=message(code);failed.push({symbol:item.symbol,code});}}
         render();
         // Stop repeated requests when an explicit provider rejects every request for authentication or quota.
         if(!result.quotes.length&&result.errors.some(e=>['invalid_token','missing_token','rate_limit','access_denied'].includes(e.code))) {
@@ -73,7 +81,8 @@
   async function limited(work) {if(activeSeries>=3)await new Promise(resolve=>queue.push(resolve));activeSeries++;try{return await work();}finally{activeSeries--;queue.shift()?.();}}
   async function history(symbol,kind='daily',quiet=true) {
     const item=state.items.find(x=>x.symbol===symbol);if(!item||!remoteReady||!uid)return;
-    const g=generation,portfolio=state,pref=preference(),source=pref==='auto'?(item.quoteSource==='Tiingo'&&item.quoteFallback?'tiingo':'yahoo'):pref;
+    const g=generation,portfolio=state,pref=preference(),source=pref==='auto'?(localItem(item)?'tase':item.quoteSource==='Tiingo'&&item.quoteFallback?'tiingo':'yahoo'):pref;
+    if(source==='tase'&&kind==='intraday')return;
     const key=[g,symbol,kind,source].join(':'),field=kind==='daily'?'history':'intraday';
     if(pending.has(key)||Date.now()-(failures.get(key)||0)<300000)return;
     const sameProvider=pref==='auto'||item[field+'Source']===labels[pref];
@@ -81,7 +90,7 @@
     if(sameProvider&&item[field+'Fetched']&&Date.now()-item[field+'Fetched']<ttl&&(kind==='daily'?item.historyRequestedSessionDate:item.intradaySessionDate)===item.quoteSessionDate&&(kind!=='daily'||item.historyQuoteKind===item.quoteKind))return;
     pending.add(key);
     try {
-      const result=await limited(async()=>{if(!current(g,portfolio))return null;return query('series',{symbol,kind},source);});
+      const result=await limited(async()=>{if(!current(g,portfolio))return null;return query('series',{symbol:marketId(item),kind},source);});
       if(!result||!current(g,portfolio)||!portfolio.items.includes(item))return;
       const points=(result.points||[]).filter(p=>validPrice(p.close));if(points.length<2)throw Error('אין מספיק נקודות לגרף');
       if(kind==='daily') {
@@ -93,7 +102,7 @@
     }catch(e){failures.set(key,Date.now());if(current(g,portfolio)){item[field+'Error']=e.message||errors.unavailable;if(!quiet)status(item[field+'Error']);}}
     finally{pending.delete(key);}
   }
-  async function primeHistory(){const g=generation,portfolio=state;for(const item of [...portfolio.items].filter(x=>Number(x.qty)>0)){if(!current(g,portfolio))break;await history(item.symbol,'intraday');if(period!=='day')await history(item.symbol,'daily');}if(current(g,portfolio))render();}
+  async function primeHistory(){const g=generation,portfolio=state;for(const item of [...portfolio.items].filter(x=>Number(x.qty)>0)){if(!current(g,portfolio))break;if(!localItem(item))await history(item.symbol,'intraday');if(period!=='day'||localItem(item))await history(item.symbol,'daily');}if(current(g,portfolio))render();}
   function reset(){generation++;running=null;refreshed=0;failures.clear();for(const c of controllers)c.abort();}
   function clearQuote(item) {for(const k of ['quoteTime','quoteFetched','quoteSource','quoteKind','quoteSessionDate','quoteFallback','prevClose','dayChange','marketOpen','marketHigh','marketLow','marketVolume','extended'])delete item[k];item.quoteError='';}
   async function diagnose() {
@@ -104,10 +113,10 @@
   }
   window.marketQuotes={
     onPortfolioLoaded(newUid){reset();uid=newUid;refresh();},onSignOut(){reset();uid='';quoteStatus='';},refreshNow(){return refresh(true);},lookup(parameters){return query('lookup',parameters,'yahoo');},primeHistory,
-    onResearch(symbol){history(symbol,'daily');history(symbol,'intraday');},onVisible(symbol){history(symbol,'intraday');},clearQuote,
+    onResearch(symbol){history(symbol,'daily');const item=state.items.find(x=>x.symbol===symbol);if(item&&!localItem(item))history(symbol,'intraday');},onVisible(symbol){const item=state.items.find(x=>x.symbol===symbol);if(item&&!localItem(item))history(symbol,'intraday');},clearQuote,
     openSettings(){
       if(!uid)return;const configured=!!token();
-      document.getElementById('modal').innerHTML=`<div class="dialog"><div role="dialog" aria-modal="true" aria-label="ספק נתוני שוק"><h2>שערים וגרפים</h2><form id="quotekeyform"><label for="marketProvider">ספק נתונים</label><select id="marketProvider">${Object.entries(labels).map(([key,label])=>`<option value="${key}" ${key===preference()?'selected':''}>${label}</option>`).join('')}</select><p class="note">אוטומטי: Yahoo תחילה, ו־Tiingo כגיבוי אם הוגדר טוקן תקף. הבחירה נשמרת בחשבון. Yahoo אינו מחייב טוקן; זמינותו עשויה להשתנות.</p><label for="quotekey">טוקן Tiingo · רשות</label><input id="quotekey" type="password" autocomplete="off" placeholder="${configured?'טוקן שמור במכשיר · הזן חדש להחלפה':'נדרש רק לשימוש ב־Tiingo'}"><p class="note">הטוקן נשמר במכשיר הזה. <a href="https://api.tiingo.com/account/api/token" target="_blank" rel="noopener noreferrer">עמוד הטוקן</a> · Tiingo בחינם מגביל בקשות; עדכון סגירות והיסטוריה לכל הרשימה עשוי לדרוש כמה סבבים.</p><details><summary>הגדרות חיבור מתקדמות</summary><label>כתובת המתווך</label><input id="relay" type="url" required value="${esc(relay())}"></details><div id="quoteTestResult" class="note" style="white-space:pre-line" role="status"></div><div class="actions"><button type="button" class="btn" id="closequotes">סגור</button><button type="button" class="btn" id="testquotes">בדיקת חיבור והשוואה</button>${configured?'<button type="button" class="btn" id="clearquotes">מחק טוקן</button>':''}<button class="btn primary">שמור ורענן</button></div></form></div></div>`;
+      document.getElementById('modal').innerHTML=`<div class="dialog"><div role="dialog" aria-modal="true" aria-label="ספק נתוני שוק"><h2>שערים וגרפים</h2><form id="quotekeyform"><label for="marketProvider">ספק נתונים</label><select id="marketProvider">${Object.entries(labels).map(([key,label])=>`<option value="${key}" ${key===preference()?'selected':''}>${label}</option>`).join('')}</select><p class="note">אוטומטי: מניות וקרנות סל ישראליות לפי מספר נייר מאתר הבורסה; קרנות נאמנות ממאיה; ניירות אחרים מ־Yahoo עם גיבוי Tiingo אם הוגדר טוקן. שערי מניות באתר הבורסה מושהים, ושערי קרנות נאמנות מתפרסמים פעם ביום.</p><label for="quotekey">טוקן Tiingo · רשות</label><input id="quotekey" type="password" autocomplete="off" placeholder="${configured?'טוקן שמור במכשיר · הזן חדש להחלפה':'נדרש רק לשימוש ב־Tiingo'}"><p class="note">הטוקן נשמר במכשיר הזה. <a href="https://api.tiingo.com/account/api/token" target="_blank" rel="noopener noreferrer">עמוד הטוקן</a> · Tiingo בחינם מגביל בקשות; עדכון סגירות והיסטוריה לכל הרשימה עשוי לדרוש כמה סבבים.</p><details><summary>הגדרות חיבור מתקדמות</summary><label>כתובת המתווך</label><input id="relay" type="url" required value="${esc(relay())}"></details><div id="quoteTestResult" class="note" style="white-space:pre-line" role="status"></div><div class="actions"><button type="button" class="btn" id="closequotes">סגור</button><button type="button" class="btn" id="testquotes">בדיקת חיבור והשוואה</button>${configured?'<button type="button" class="btn" id="clearquotes">מחק טוקן</button>':''}<button class="btn primary">שמור ורענן</button></div></form></div></div>`;
       document.getElementById('closequotes').onclick=close;
       document.getElementById('testquotes').onclick=()=>{const key=document.getElementById('quotekey').value.trim();if(key){if(!/^[A-Za-z0-9_-]{20,100}$/.test(key)){document.getElementById('quoteTestResult').textContent='טוקן לא תקין';return;}localStorage.setItem(storage('token'),key);}diagnose();};
       document.getElementById('clearquotes')?.addEventListener('click',()=>{localStorage.removeItem(storage('token'));this.openSettings();});

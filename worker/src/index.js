@@ -1,6 +1,9 @@
 const ORIGIN = 'https://azrism-code.github.io';
 const SYMBOL = /^[A-Z0-9^][A-Z0-9.^_-]{0,19}$/;
 const US_SYMBOL = /^[A-Z][A-Z0-9-]{0,14}$/;
+const FUND_SYMBOL = /^5\d{6}$/;
+const TASE_SECURITY = /^\d{6,8}$/;
+const taseHeaders = { Origin:'https://market.tase.co.il', Referer:'https://market.tase.co.il/', 'Accept-Language':'he-IL' };
 const cors = { 'Access-Control-Allow-Origin': ORIGIN, 'Access-Control-Allow-Methods': 'GET, OPTIONS', 'Access-Control-Allow-Headers': 'X-Tiingo-Token', Vary: 'Origin' };
 const positive = x => typeof x === 'number' && Number.isFinite(x) && x > 0;
 const finite = x => typeof x === 'number' && Number.isFinite(x) ? x : null;
@@ -9,12 +12,12 @@ export function dayAt(seconds, zone = 'America/New_York') {
 }
 function reply(body, status = 200) { return new Response(JSON.stringify(body), { status, headers: { ...cors, 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' } }); }
 class MarketError extends Error { constructor(code, status = 502) { super(code); this.code = code; this.status = status; } }
-async function jsonFetch(url, token, cacheSeconds = 0) {
+async function jsonFetch(url, token, cacheSeconds = 0, extraHeaders = {}) {
   const key = new Request(url);
   const cache = !token && typeof caches !== 'undefined' ? caches.default : null;
   if (cache && cacheSeconds) { const found = await cache.match(key); if (found) return found.json(); }
   let response;
-  try { response = await fetch(url, { headers: { Accept: 'application/json', 'User-Agent': 'Mozilla/5.0', ...(token ? { Authorization: `Token ${token}` } : {}) }, signal: AbortSignal.timeout(15000) }); }
+  try { response = await fetch(url, { headers: { Accept: 'application/json', 'User-Agent': 'Mozilla/5.0', ...extraHeaders, ...(token ? { Authorization: `Token ${token}` } : {}) }, signal: AbortSignal.timeout(15000) }); }
   catch { throw new MarketError('unavailable'); }
   if (!response.ok) {
     const body = await response.text();
@@ -32,10 +35,99 @@ async function yahooChart(symbol, kind = 'quote') {
   if (!result?.meta || body.chart.error) throw new MarketError('unsupported_symbol', 404);
   return result;
 }
+async function mayaFund(symbol) {
+  if (!FUND_SYMBOL.test(symbol)) throw new MarketError('unsupported_symbol', 404);
+  const data = await jsonFetch(`https://maya.tase.co.il/api/v1/funds/mutual/${symbol}`, null, 900);
+  if (Number(data?.fundId) !== Number(symbol) || !positive(data?.redemptionPrice) || !/^\d{4}-\d{2}-\d{2}$/.test(data?.ratesAsOf || '')) throw new MarketError('unsupported_symbol', 404);
+  return data;
+}
+async function taseSecurity(symbol) {
+  if(!TASE_SECURITY.test(symbol))throw new MarketError('unsupported_symbol',404);
+  const data=await jsonFetch(`https://api.tase.co.il/api/company/securitydata?securityId=${Number(symbol)}&lang=0`,null,60,taseHeaders);
+  if(!data || Number(data.Id)!==Number(symbol) || !positive(data.LastRate) || !/מניות|קרנות סל/.test(data.Type||''))throw new MarketError('unsupported_symbol',404);
+  return data;
+}
+function israeliTimestamp(date,time='17:00') {
+  const match=/^(\d{2})\/(\d{2})\/(\d{4})$/.exec(date||'');
+  if(!match || !/^\d{2}:\d{2}$/.test(time))throw new MarketError('invalid_response');
+  const iso=`${match[3]}-${match[2]}-${match[1]}`;
+  const stamp=Date.parse(`${iso}T${time}:00Z`);
+  if(!Number.isFinite(stamp))throw new MarketError('invalid_response');
+  const zone=new Intl.DateTimeFormat('en-US',{timeZone:'Asia/Jerusalem',timeZoneName:'shortOffset'}).formatToParts(new Date(stamp)).find(p=>p.type==='timeZoneName')?.value;
+  const offset=Number(/GMT\+(\d+)/.exec(zone||'')?.[1]);
+  return {date:iso,time:stamp-offset*3600000};
+}
+export function normalizeTaseSecurity(symbol,data,now=Date.now()) {
+  if(Number(data?.Id)!==Number(symbol) || !positive(data.LastRate))throw new MarketError('invalid_response');
+  const stamp=israeliTimestamp(data.TradeDate,data.TradeTime||'17:00');
+  const today=dayAt(now/1000,'Asia/Jerusalem');
+  return {symbol,source:'TASE',price:data.LastRate,prevClose:positive(data.BaseRate)?data.BaseRate:null,
+    changePercent:finite(data.Change),quoteTime:stamp.time,sessionDate:stamp.date,
+    quoteKind:stamp.date===today&&data.TradeTime?'delayed':'close',currency:'ILA',timezone:'Asia/Jerusalem',
+    name:data.SecurityLongName||data.Name||symbol,open:finite(data.OpenRate),high:finite(data.HighRate),
+    low:finite(data.LowRate),volume:finite(data.OverallTurnOverUnits),fallback:false};
+}
+export function parseTaseHistory(csv) {
+  const rows=csv.replace(/^\uFEFF/,'').trim().split(/\r?\n/), headerIndex=rows.findIndex(line=>line.startsWith('Date,'));
+  if(headerIndex<0)throw new MarketError('invalid_response');
+  const header=rows[headerIndex].split(','), col=name=>header.findIndex(h=>h.startsWith(name));
+  const dateCol=col('Date'),closeCol=col('Closing Price'),openCol=col('Opening Price'),highCol=col('High Price'),lowCol=col('Low Price'),volumeCol=col('Volume');
+  if(dateCol<0||closeCol<0)throw new MarketError('invalid_response');
+  return rows.slice(headerIndex+1).map(line=>{const cells=line.split(','), stamp=israeliTimestamp(cells[dateCol]||'', '17:00');
+    return {date:stamp.date,time:stamp.time/1000,close:Number(cells[closeCol]),open:finite(Number(cells[openCol])),high:finite(Number(cells[highCol])),low:finite(Number(cells[lowCol])),volume:finite(Number(cells[volumeCol]))};
+  }).filter(p=>positive(p.close)).sort((a,b)=>a.time-b.time);
+}
+async function taseHistory(symbol) {
+  if(!TASE_SECURITY.test(symbol))throw new MarketError('unsupported_symbol',404);
+  const url='https://api.tase.co.il/api/export/securityhistoryeod', id=symbol.padStart(8,'0');
+  const payload={FilterData:{pType:'5',TotalRec:1,pageNum:1,oId:id,lang:'0'},isAdd:false,callerName:'security-history-eod'};
+  const cache=typeof caches!=='undefined'?caches.default:null,key=new Request(url+'?securityId='+id+'&period=2y');
+  if(cache){const found=await cache.match(key);if(found)return parseTaseHistory(await found.text());}
+  let response;try{response=await fetch(url,{method:'POST',headers:{...taseHeaders,'Accept-Language':'en-US','Content-Type':'application/json;charset=UTF-8',Accept:'text/csv','User-Agent':'Mozilla/5.0'},body:JSON.stringify(payload),signal:AbortSignal.timeout(15000)});}catch{throw new MarketError('unavailable');}
+  if(!response.ok)throw new MarketError(response.status===429?'rate_limit':'upstream_error',response.status);
+  const csv=await response.text(),points=parseTaseHistory(csv);
+  if(!points.length)throw new MarketError('missing_quote');
+  if(cache)await cache.put(key,new Response(csv,{headers:{'Cache-Control':'public, max-age=900'}}));
+  return points;
+}
+export function normalizeMayaFund(symbol, data) {
+  const price = data.redemptionPrice, date = data.ratesAsOf, yieldPct = data.yields?.dayYield;
+  if (Number(data.fundId) !== Number(symbol) || !positive(price) || !/^\d{4}-\d{2}-\d{2}$/.test(date) || !Number.isFinite(Date.parse(date))) throw new MarketError('invalid_response');
+  // The fund has one published NAV per session. Never label it as an intraday trade.
+  const prevClose = Number.isFinite(yieldPct) && yieldPct > -100 ? price / (1 + yieldPct / 100) : null;
+  return { symbol, source:'TASE Maya', price, prevClose, changePercent:Number.isFinite(yieldPct)?yieldPct:null,
+    quoteTime:Date.parse(`${date}T12:00:00Z`), sessionDate:date, quoteKind:'close', currency:'ILA',
+    timezone:'Asia/Jerusalem', name:data.longName || data.name || symbol, fallback:false };
+}
+export function parseMayaHistory(csv, symbol) {
+  const lines=csv.replace(/^\uFEFF/,'').trim().split(/\r?\n/), header=lines.shift()?.split(',') || [];
+  const dateIndex=header.findIndex(h=>h.trim()==='תאריך'), priceIndex=header.findIndex(h=>h.trim()==='מחיר פדיון');
+  if (dateIndex<0 || priceIndex<0) throw new MarketError('invalid_response');
+  return lines.map(line=>{const cells=line.split(','), match=/^(\d{2})\.(\d{2})\.(\d{4})$/.exec(cells[dateIndex]?.trim()||'');
+    const date=match?`${match[3]}-${match[2]}-${match[1]}`:'', close=Number(cells[priceIndex]);
+    return {date,close,time:Date.parse(`${date}T12:00:00Z`)/1000, fundId:cells[0]?.trim()};
+  }).filter(p=>Number(p.fundId)===Number(symbol)&&positive(p.close)&&Number.isFinite(p.time)).sort((a,b)=>a.time-b.time).map(({date,close,time})=>({date,close,time}));
+}
+async function mayaHistory(symbol) {
+  if (!FUND_SYMBOL.test(symbol)) throw new MarketError('unsupported_symbol', 404);
+  const url=`https://maya.tase.co.il/api/v1/funds/mutual/${symbol}/history/file`;
+  const now=new Date(), from=new Date(now.getTime()-2*365*86400000);
+  const payload={pageSize:20,pageNumber:1,period:4,fromDate:from.toISOString(),toDate:now.toISOString()};
+  const cache=typeof caches!=='undefined'?caches.default:null, key=new Request(url+'?from='+from.toISOString().slice(0,10));
+  if(cache){const found=await cache.match(key);if(found)return parseMayaHistory(await found.text(),symbol);}
+  let response;try{response=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json',Accept:'text/csv'},body:JSON.stringify(payload),signal:AbortSignal.timeout(15000)});}catch{throw new MarketError('unavailable');}
+  if(!response.ok)throw new MarketError(response.status===429?'rate_limit':'upstream_error',response.status);
+  const csv=await response.text(), points=parseMayaHistory(csv,symbol);
+  if(!points.length)throw new MarketError('missing_quote');
+  if(cache)await cache.put(key,new Response(csv,{headers:{'Cache-Control':'public, max-age=900'}}));
+  return points;
+}
 async function lookup(url) {
   const symbol=(url.searchParams.get('symbol')||'').trim().toUpperCase();
   if(symbol) {
     if(!SYMBOL.test(symbol))throw new MarketError('invalid_symbols',400);
+    if(FUND_SYMBOL.test(symbol)){const fund=await mayaFund(symbol);return {symbol,name:fund.longName||fund.name||symbol,exchange:'תל אביב · קרן נאמנות',currency:'ILA'};}
+    if(TASE_SECURITY.test(symbol)){const security=await taseSecurity(symbol);return {symbol,name:security.SecurityLongName||security.Name||symbol,exchange:'תל אביב · '+security.Type.trim(),currency:'ILA'};}
     const chart=await yahooChart(symbol);
     const meta=chart.meta;
     if(!positive(meta.regularMarketPrice)||meta.symbol?.toUpperCase()!==symbol)throw new MarketError('unsupported_symbol',404);
@@ -43,6 +135,8 @@ async function lookup(url) {
   }
   const q=(url.searchParams.get('q')||'').trim();
   if(q.length<2||q.length>60||/[\x00-\x1f]/.test(q))throw new MarketError('invalid_query',400);
+  if(FUND_SYMBOL.test(q)){const fund=await mayaFund(q);return {results:[{symbol:q,name:fund.longName||fund.name||q,exchange:'תל אביב · קרן נאמנות',type:'MUTUALFUND'}]};}
+  if(TASE_SECURITY.test(q)){const security=await taseSecurity(q);return {results:[{symbol:q,name:security.SecurityLongName||security.Name||q,exchange:'תל אביב · '+security.Type.trim(),type:/קרנות סל/.test(security.Type)?'ETF':'EQUITY'}]};}
   const params=new URLSearchParams({q,quotesCount:'10',newsCount:'0',listsCount:'0'});
   const data=await jsonFetch(`https://query1.finance.yahoo.com/v1/finance/search?${params}`,null,60);
   if(!Array.isArray(data.quotes))throw new MarketError('invalid_response');
@@ -96,6 +190,10 @@ async function tiingoQuotes(symbols,token) {
   return {quotes,errors};
 }
 async function series(symbol,provider,kind,token) {
+  if(provider==='tase') {
+    if(kind==='intraday')throw new MarketError('intraday_unavailable',404);
+    return {source:FUND_SYMBOL.test(symbol)?'TASE Maya':'TASE',kind,timezone:'Asia/Jerusalem',currency:'ILA',points:FUND_SYMBOL.test(symbol)?await mayaHistory(symbol):await taseHistory(symbol)};
+  }
   if (provider==='tiingo') {
     if (kind==='intraday') {
       if (!US_SYMBOL.test(symbol)) throw new MarketError('unsupported_symbol',404);
@@ -143,14 +241,25 @@ export default { async fetch(request) {
   const url=new URL(request.url);
   try {
     if(['/quotes','/history'].includes(url.pathname))return await legacy(url,request);
-    if(url.pathname==='/health')return reply({version:'1.7.2',providers:['yahoo','tiingo']});
+    if(url.pathname==='/health')return reply({version:'1.7.8',providers:['yahoo','tiingo','tase']});
     if(url.pathname==='/lookup')return reply(await lookup(url));
     const provider=url.searchParams.get('provider')||'yahoo';
-    if(!['yahoo','tiingo'].includes(provider))throw new MarketError('invalid_provider',400);
+    if(!['yahoo','tiingo','tase'].includes(provider))throw new MarketError('invalid_provider',400);
     const token=provider==='tiingo'?tokenFrom(request):null;
     if(url.pathname==='/market') {
       const symbols=[...new Set((url.searchParams.get('symbols')||'').split(','))];
       if(!symbols.length||symbols.length>8||symbols.some(s=>!SYMBOL.test(s)))throw new MarketError('invalid_symbols',400);
+      if(provider==='tase') {
+        const settled=await Promise.allSettled(symbols.map(async symbol=>{
+          if(!FUND_SYMBOL.test(symbol))return normalizeTaseSecurity(symbol,await taseSecurity(symbol));
+          const quote=normalizeMayaFund(symbol,await mayaFund(symbol));
+          try {const points=await mayaHistory(symbol), index=points.findIndex(p=>p.date===quote.sessionDate);
+            if(index>0){quote.prevClose=points[index-1].close;quote.changePercent=(quote.price/quote.prevClose-1)*100;}
+          } catch {} // The published NAV remains useful when the optional history export fails.
+          return quote;
+        }));
+        return reply({quotes:settled.filter(r=>r.status==='fulfilled').map(r=>r.value),errors:settled.flatMap((r,i)=>r.status==='rejected'?[{symbol:symbols[i],code:r.reason.code||'unavailable'}]:[])});
+      }
       if(provider==='tiingo')return reply(await tiingoQuotes(symbols,token));
       const settled=await Promise.allSettled(symbols.map(async symbol=>normalizeYahoo(symbol,await yahooChart(symbol))));
       return reply({quotes:settled.filter(r=>r.status==='fulfilled').map(r=>r.value),errors:settled.flatMap((r,i)=>r.status==='rejected'?[{symbol:symbols[i],code:r.reason.code||'unavailable'}]:[])});
