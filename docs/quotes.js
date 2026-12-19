@@ -77,6 +77,31 @@
     } catch(e){if(current(g,portfolio))status(e.message||errors.unavailable);}
     finally{if(running===g)running=null;}
   }
+  async function refreshDashboard(force=false) {
+    if(!remoteReady||!uid||running===generation||(!force&&Date.now()-refreshed<300000))return;
+    const g=generation,portfolios=[...book.portfolios],entries=portfolios.flatMap(portfolio=>portfolio.items.map(item=>({portfolio,item}))),symbols=[...new Set(entries.map(({item})=>marketId(item)))],selectedProvider=preference();running=g;
+    let updated=0;const failed=[];
+    status(`מעדכן שערים בכל התיקים · ${labels[selectedProvider]}…`);
+    try{
+      for(let i=0;i<symbols.length;i+=8){
+        if(g!==generation||!remoteReady)return;
+        const batch=symbols.slice(i,i+8),result=await market(batch,selectedProvider);
+        if(g!==generation||!remoteReady)return;
+        const quotes=new Map((result.quotes||[]).map(q=>[q.symbol,q]));
+        for(const {portfolio,item} of entries){
+          if(!batch.includes(marketId(item))||!book.portfolios.includes(portfolio)||!portfolio.items.includes(item))continue;
+          const q=quotes.get(marketId(item));
+          if(q&&applyQuote(item,q))updated++;
+          else if(!q){const code=result.errors?.find(e=>e.symbol===marketId(item))?.code||'missing_quote';item.quoteError=message(code);failed.push(code);}
+        }
+        render();
+        if(!result.quotes?.length&&result.errors?.some(e=>['invalid_token','missing_token','rate_limit','access_denied'].includes(e.code)))break;
+      }
+      refreshed=Date.now();if(updated)save();
+      status(`${updated} שערים עודכנו ב־${portfolios.length} תיקים${failed.length?` · ${failed.length} נותרו עם שער שמור`:''}`);
+    }catch(e){if(g===generation)status(e.message||errors.unavailable)}
+    finally{if(running===g)running=null}
+  }
   let activeSeries=0;const queue=[];
   async function limited(work) {if(activeSeries>=3)await new Promise(resolve=>queue.push(resolve));activeSeries++;try{return await work();}finally{activeSeries--;queue.shift()?.();}}
   async function history(symbol,kind='daily',quiet=true) {
@@ -112,7 +137,7 @@
     if(output.isConnected)output.textContent=rows.join('\n');
   }
   window.marketQuotes={
-    onPortfolioLoaded(newUid){reset();uid=newUid;refresh();},onSignOut(){reset();uid='';quoteStatus='';},refreshNow(){return refresh(true);},lookup(parameters){return query('lookup',parameters,'yahoo');},primeHistory,
+    onPortfolioLoaded(newUid){reset();uid=newUid;if(tab==='dashboard')refreshDashboard();else refresh();},onSignOut(){reset();uid='';quoteStatus='';},refreshNow(){return refresh(true);},refreshDashboard,lookup(parameters){return query('lookup',parameters,'yahoo');},primeHistory,
     onResearch(symbol){history(symbol,'daily');const item=state.items.find(x=>x.symbol===symbol);if(item&&!localItem(item))history(symbol,'intraday');},onVisible(symbol){const item=state.items.find(x=>x.symbol===symbol);if(item&&!localItem(item))history(symbol,'intraday');},clearQuote,
     openSettings(){
       if(!uid)return;const configured=!!token();
