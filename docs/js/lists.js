@@ -51,7 +51,7 @@ function basicList() {
               ? a.symbol.localeCompare(b.symbol)
               : 0,
     );
-  return /* HTML */ `<section class="card wide stock-card">
+  return /* HTML */ `<section class="card wide stock-card ${reorderMode ? 'selecting' : ''}">
     <div class="list-heading">
       <h2>${esc(state.name || 'תיק השקעות')} <small>${items.length}</small></h2>
       <div class="list-actions">
@@ -91,6 +91,7 @@ function basicList() {
         <option value="value" ${listSort === 'value' ? 'selected' : ''}>שווי אחזקה</option>
       </select>
     </div>
+    ${reorderMode && items.length ? selectionBar() : ''}
     ${
       items.length
         ? `<div class="basic-list" id="stockList">${items
@@ -101,7 +102,8 @@ function basicList() {
                 data-symbol="${esc(x.symbol)}"
                 ${reorderMode ? '' : 'role="button" tabindex="0" data-open="' + esc(x.symbol) + '"'}
               >
-                ${reorderMode ? grip(securityLabel(x).primary) : ''}<span class="basic-identity"
+                ${reorderMode ? stockSelector(x) + grip(securityLabel(x).primary) : ''}<span
+                  class="basic-identity"
                   ><span
                     class="status-icon"
                     aria-label="${isHolding(x) ? 'אחזקה' : 'מעקב'}"

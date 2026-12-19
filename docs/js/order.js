@@ -1,5 +1,6 @@
 function stopReorder() {
   activeDrag?.finish(false);
+  markedSymbols.clear();
   reorderMode = false;
 }
 const content = $('#content');
@@ -129,4 +130,89 @@ content.addEventListener('pointerdown', (e) => {
   for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) list.addEventListener(type, end);
   window.addEventListener('blur', cancel);
   frame = requestAnimationFrame(tick);
+});
+
+// Selection belongs to this sorting session and is never persisted.
+const markedSymbols = new Set();
+function selectionBar() {
+  return `<div class="selection-bar" role="group" aria-label="בחירת מניות למחיקה">
+    <button type="button" class="btn" id="selectAllStocks">בחר הכול</button>
+    <button type="button" class="btn" id="clearStocks">בטל בחירה</button>
+    <button type="button" class="btn" id="deleteStocks" aria-live="polite"></button>
+  </div>`;
+}
+
+function stockSelector(x) {
+  const name = securityLabel(x).primary;
+  return `<label class="stock-select">
+    <input type="checkbox" class="stock-check" aria-label="סימון ${esc(name)}" ${markedSymbols.has(x.symbol) ? 'checked' : ''}>
+  </label>`;
+}
+
+function syncSelection() {
+  const button = $('#deleteStocks');
+  if (!button) return;
+  for (const check of document.querySelectorAll('#stockList .stock-check')) {
+    const row = check.closest('[data-symbol]');
+    check.checked = markedSymbols.has(row.dataset.symbol);
+    row.classList.toggle('marked', check.checked);
+  }
+  const count = markedSymbols.size;
+  $('#selectAllStocks').disabled = count === state.items.length;
+  $('#clearStocks').disabled = !count;
+  button.disabled = !count;
+  button.textContent = `מחיקה (${count})`;
+}
+
+function removeStocks(symbols) {
+  state.items = state.items.filter((x) => !symbols.has(x.symbol));
+  state.alerts = state.alerts.filter((a) => !symbols.has(a.symbol));
+  if (symbols.has(selected)) selected = null;
+  markedSymbols.clear();
+  if (!state.items.length) stopReorder();
+  save();
+  render();
+}
+
+function confirmSelection() {
+  const rows = state.items.filter((x) => markedSymbols.has(x.symbol));
+  if (!rows.length) return;
+  const symbols = new Set(rows.map((x) => x.symbol));
+  const names = rows
+    .slice(0, 8)
+    .map((x) => securityLabel(x).primary)
+    .join(', ');
+  const alerts = state.alerts.filter((a) => symbols.has(a.symbol)).length;
+  const description = state.kind === 'watchlist' ? 'מרשימת המעקב' : 'מהתיק';
+  const message = [
+    `למחוק ${rows.length === 1 ? 'נייר אחד' : rows.length + ' ניירות'} ${description} ״${state.name}״?`,
+    names + (rows.length > 8 ? ` ועוד ${rows.length - 8}` : ''),
+    alerts ? `גם ההתראות המשויכות לניירות האלה יימחקו (${alerts}).` : '',
+    'לא ניתן לבטל את המחיקה. ניירות בתיקים אחרים יישארו ללא שינוי.',
+  ]
+    .filter(Boolean)
+    .join('\n');
+  if (confirm(message)) removeStocks(symbols);
+}
+
+content.addEventListener('change', (e) => {
+  if (!remoteReady || !reorderMode || tab !== 'overview' || !e.target.matches('#stockList .stock-check'))
+    return;
+  const symbol = e.target.closest('[data-symbol]').dataset.symbol;
+  if (e.target.checked) markedSymbols.add(symbol);
+  else markedSymbols.delete(symbol);
+  syncSelection();
+});
+
+content.addEventListener('click', (e) => {
+  if (!remoteReady || !reorderMode || tab !== 'overview' || activeDrag) return;
+  if (e.target.closest('#stockList .basic-identity')) {
+    e.target.closest('[data-symbol]').querySelector('.stock-check')?.click();
+    return;
+  }
+  if (e.target.id === 'deleteStocks') return confirmSelection();
+  if (e.target.id === 'selectAllStocks') state.items.forEach((x) => markedSymbols.add(x.symbol));
+  else if (e.target.id === 'clearStocks') markedSymbols.clear();
+  else return;
+  syncSelection();
 });

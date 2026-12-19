@@ -1,5 +1,5 @@
 // Static files only. Portfolio, authentication and market requests bypass this cache.
-const CACHE = 'financial-shell-v27';
+const CACHE = 'financial-shell-v28';
 const ASSETS = [
   './',
   './manifest.webmanifest',
@@ -22,6 +22,9 @@ const ASSETS = [
   './js/alerts.js',
   './js/editor.js',
   './js/order.js',
+  './js/import-files.js',
+  './js/excel-reader.js',
+  './vendor/xlsx.full.min.js',
   './js/transfers.js',
   './js/settings.js',
   './js/app.js',

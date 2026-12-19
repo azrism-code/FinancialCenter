@@ -50,21 +50,23 @@ function restorePortfolio(snapshot) {
 function openImport(direct) {
   if (!remoteReady) return;
   const target = state,
-    watch = target.kind === 'watchlist',
-    canAdd = watch || tab === 'overview';
+    watch = target.kind === 'watchlist';
   hideSettings();
   const help = watch
-    ? `בחר קובץ CSV או JSON, או הדבק סימולים ומספרי נייר מאקסל. יתווספו רק ניירות חדשים, ללא נתוני אחזקה.`
-    : canAdd
-      ? 'קובץ CSV או סימולים יתווספו לתיק. קובץ JSON יוצר תיק חדש.'
-      : 'בחר קובץ JSON ליצירת תיק חדש. לייבוא CSV או סימולים יש להיכנס לתיק.';
+    ? 'ניתן להדביק סימולים ומספרי נייר מאקסל. יתווספו רק ניירות חדשים, ללא נתוני אחזקה.'
+    : 'ייבוא טבלה יעדכן את התיק הנבחר. קובץ גיבוי JSON ייצור תיק נפרד.';
   $('#modal').innerHTML =
     `<div class="dialog"><div class="transfer" role="dialog" aria-modal="true" aria-labelledby="importTitle">
-    <h2 id="importTitle">${watch ? 'ייבוא לרשימת מעקב' : canAdd ? 'ייבוא מניות' : 'ייבוא תיק חדש'}</h2>
-    ${canAdd ? `<strong>${esc(target.name)}</strong>` : ''}
+    <h2 id="importTitle">${watch ? 'ייבוא לרשימת מעקב' : 'ייבוא מניות'}</h2>
+    <strong>${esc(target.name)}</strong>
     <p class="note">${help}</p>
-    <input type="file" id="csvfile" aria-label="בחירת קובץ" accept="${canAdd ? '.csv,.json,text/csv,application/json' : '.json,application/json'}">
-    <div id="pasteArea" ${canAdd ? '' : 'hidden'}>
+    <label for="csvfile">בחירת קובץ <bdi>Excel (XLSX, XLS), CSV, TXT, JSON</bdi></label>
+    <input type="file" id="csvfile" aria-label="בחירת קובץ">
+    <div id="sheetChoice" hidden>
+      <label for="excelSheet">גיליון לייבוא</label>
+      <select id="excelSheet"></select>
+    </div>
+    <div id="pasteArea">
       <label for="symbols">או הדבק סימולים ומספרי נייר</label>
       <textarea id="symbols" dir="ltr" rows="4" placeholder="AAPL&#10;MSFT&#10;1104488"></textarea>
     </div>
@@ -74,7 +76,7 @@ function openImport(direct) {
     </div>
     <div id="preview" class="note" role="status" aria-live="polite"></div>
     <div class="actions"><button class="btn" id="cancel">ביטול</button>
-      <button class="btn primary" id="apply" disabled>${canAdd ? 'הוסף' : 'צור תיק'}</button>
+      <button class="btn primary" id="apply" disabled>הוסף</button>
     </div></div></div>`;
   const file = $('#csvfile'),
     paste = $('#symbols'),
@@ -95,11 +97,15 @@ function openImport(direct) {
     try {
       if (!raw.trim()) return;
       const data = type === 'json' ? JSON.parse(raw.replace(/^\uFEFF/, '')) : null;
-      if (type === 'json' && (!watch || (!choice.hidden && dest.value === 'create'))) {
+      if (
+        type === 'json' &&
+        ((!watch && data?.format === 'financial-center-portfolio') ||
+          (!choice.hidden && dest.value === 'create'))
+      ) {
         pending = parsePortfolioJson(raw);
         preview.textContent = `נמצאו ${pending.items.length} ניירות בתיק ${pending.name}. ייווצר תיק חדש ללא שינוי בתיקים הקיימים.`;
         apply.textContent = 'צור תיק';
-      } else if (watch) {
+      } else if (watch || type === 'json') {
         const records = type === 'json' ? watchlistIO.readJson(data) : watchlistIO.readText(raw);
         pending = watchlistIO.plan(records, target.items);
         const { items, duplicates, skipped } = pending;
@@ -107,8 +113,8 @@ function openImport(direct) {
           .slice(0, 8)
           .map((x) => x.symbol)
           .join(', ')}${items.length > 8 ? '…' : ''}`;
-        apply.textContent = items.length ? 'הוסף לרשימה' : 'אין ניירות חדשים';
-      } else if (type === 'csv' && canAdd) {
+        apply.textContent = items.length ? (watch ? 'הוסף לרשימה' : 'הוסף לתיק') : 'אין ניירות חדשים';
+      } else if (type === 'csv') {
         pending = parsePortfolioCsv(raw);
         const { items, columns, skipped, openedOn, sourceDate } = pending;
         apply.textContent = 'הוסף';
@@ -126,13 +132,13 @@ function openImport(direct) {
         ]
           .filter(Boolean)
           .join('\n');
-      } else if (type === 'paste' && canAdd) {
+      } else if (type === 'paste' || type === 'symbols') {
         const symbols = raw
           .toUpperCase()
           .split(/[\s,;]+/)
           .filter(Boolean);
-        if (symbols.length > 100 || symbols.some((s) => !/^[A-Z0-9^][A-Z0-9.^_-]{0,19}$/.test(s)))
-          throw Error('יש להזין עד 100 סימולים תקינים');
+        if (symbols.some((s) => !/^[A-Z0-9^][A-Z0-9.^_-]{0,19}$/.test(s)))
+          throw Error('יש להזין סימולים תקינים');
         pending = watchlistIO.plan(symbols, target.items);
         preview.textContent = `${pending.items.length} סימולים חדשים`;
         apply.textContent = 'הוסף';
@@ -143,24 +149,50 @@ function openImport(direct) {
       preview.textContent = err instanceof SyntaxError ? 'קובץ JSON אינו תקין' : err.message;
     }
   }
+  const sheetChoice = $('#sheetChoice'),
+    sheet = $('#excelSheet');
+  function clearChoice() {
+    reset();
+    choice.hidden = sheetChoice.hidden = true;
+    sheet.onchange = dest.onchange = null;
+    sheet.replaceChildren();
+  }
+  function presentTable(rows) {
+    reset();
+    try {
+      const result = importFiles.normalize(rows);
+      present(result.raw, result.type);
+    } catch (err) {
+      preview.textContent = err.message;
+    }
+  }
   paste.oninput = () => {
     request++;
     file.value = '';
-    choice.hidden = true;
+    clearChoice();
     present(paste.value, 'paste');
   };
   file.onchange = async () => {
     const ticket = ++request,
       selectedFile = file.files[0];
-    reset();
-    choice.hidden = true;
+    clearChoice();
     paste.value = '';
     if (!selectedFile) return;
+    preview.textContent = 'קורא את הקובץ…';
     try {
-      const raw = await selectedFile.text();
+      const { raw, type, sheets } = await importFiles.read(selectedFile);
       if (ticket !== request || !file.isConnected) return;
-      const type = selectedFile.name.split('.').pop().toLowerCase();
-      if (type !== 'json' && type !== 'csv') throw Error('יש לבחור קובץ CSV או JSON');
+      if (sheets) {
+        sheets.forEach(({ name }, i) => sheet.add(new Option(name, String(i))));
+        sheetChoice.hidden = sheets.length < 2;
+        sheet.onchange = () => presentTable(sheets[Number(sheet.value)].rows);
+        sheet.onchange();
+        return;
+      }
+      if (type === 'table') {
+        presentTable(importFiles.table(raw));
+        return;
+      }
       if (watch && type === 'json') {
         const data = JSON.parse(raw.replace(/^\uFEFF/, ''));
         if (data?.format === 'financial-center-portfolio' && data.version === 1) {
@@ -171,9 +203,14 @@ function openImport(direct) {
       }
       present(raw, type);
     } catch (err) {
-      if (ticket === request)
-        preview.textContent =
-          err instanceof SyntaxError ? 'קובץ JSON אינו תקין' : 'לא ניתן לקרוא את הקובץ. יש לבחור CSV או JSON.';
+      if (ticket !== request || !file.isConnected) return;
+      reset();
+      preview.textContent =
+        err instanceof SyntaxError
+          ? 'קובץ JSON אינו תקין'
+          : err instanceof DOMException
+            ? 'אין גישה לקובץ. נסה לבחור אותו שוב.'
+            : err.message;
     }
   };
   apply.onclick = () => {
@@ -182,7 +219,6 @@ function openImport(direct) {
       restorePortfolio(pending);
       return;
     }
-    if (!canAdd) return;
     stopReorder();
     if (pending.columns) mergePortfolioCsv(target, pending, (x) => window.marketQuotes?.clearQuote(x));
     else target.items.push(...pending.items);

@@ -204,15 +204,15 @@ function parsePortfolioCsv(raw) {
     ),
     opened = exact('portfolio open date', 'openedon', 'portfolio date', 'תאריך פתיחת תיק', 'תאריך פתיחת התיק'),
     lots = exact('purchase lots');
-  if (si < 0) throw Error('לא נמצאה עמודת Symbol/Ticker. אפשר לייבא רשימת סימולים בהדבקה.');
+  if (si < 0 && number < 0) throw Error('לא נמצאה עמודת Symbol/Ticker. אפשר לייבא רשימת סימולים בהדבקה.');
   const map = new Map();
   let skipped = 0,
     openedOn = '';
   for (const r of rows.slice(1)) {
-    const symbol = String(r[si] || '')
+    const symbol = String(r[si]?.trim() || r[number] || '')
       .trim()
       .toUpperCase();
-    if (!/^[A-Z0-9.^_-]{1,20}$/.test(symbol)) {
+    if (!/^[A-Z0-9^][A-Z0-9.^_-]{0,19}$/.test(symbol) || (/^\d+$/.test(symbol) && !/^\d{6,8}$/.test(symbol))) {
       skipped++;
       continue;
     }

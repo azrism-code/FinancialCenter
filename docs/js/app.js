@@ -14,16 +14,12 @@ function render() {
   portfolioControls();
   $('#refreshMain').disabled = !remoteReady || $('#refreshMain').getAttribute('aria-busy') === 'true';
   $('#refreshMain').hidden = tab !== 'overview' && tab !== 'dashboard';
-  $('#import').textContent =
-    state.kind === 'watchlist'
-      ? 'ייבוא לרשימת המעקב'
-      : tab === 'overview'
-        ? 'ייבוא CSV, תיק JSON או סימולים'
-        : 'ייבוא תיק חדש מ־JSON';
+  $('#import').textContent = state.kind === 'watchlist' ? 'ייבוא לרשימת המעקב' : 'ייבוא קובץ או סימולים';
   $('#add').hidden = tab !== 'overview' || !remoteReady || reorderMode;
   $('#add').disabled = $('#add').hidden;
   document.querySelectorAll('[data-tab]').forEach((b) => b.classList.toggle('active', b.dataset.tab === tab));
   $('#content').innerHTML = { dashboard, overview, research, alerts }[tab]();
+  if (reorderMode && tab === 'overview') syncSelection();
   if (tab === 'research' && selected) window.marketQuotes?.onResearch(selected);
   if (tab === 'overview' && !reorderMode && remoteReady && window.IntersectionObserver) {
     rowObserver = new IntersectionObserver(
@@ -70,8 +66,8 @@ function render() {
       listFilter = 'all';
       listSort = 'manual';
       filtersOpen = false;
-    }
-    reorderMode = !reorderMode;
+      reorderMode = true;
+    } else stopReorder();
     render();
   });
   $('#filterToggle')?.addEventListener('click', () => {
@@ -155,11 +151,7 @@ $('#content').onclick = (e) => {
   }
   if (b.dataset.edit) editor(b.dataset.edit);
   if (b.dataset.remove && confirm(`למחוק את ${b.dataset.remove}?`)) {
-    state.items = state.items.filter((x) => x.symbol !== b.dataset.remove);
-    state.alerts = state.alerts.filter((x) => x.symbol !== b.dataset.remove);
-    selected = null;
-    save();
-    render();
+    removeStocks(new Set([b.dataset.remove]));
   }
   if (b.dataset.delalert) {
     state.alerts.splice(Number(b.dataset.delalert), 1);
@@ -169,6 +161,7 @@ $('#content').onclick = (e) => {
 };
 render();
 window.loadPortfolio = (user, portfolio) => {
+  stopReorder();
   KEY = 'financial-center-firebase-' + user.uid;
   book = normalizeBook(portfolio);
   let restoreLocal = false;

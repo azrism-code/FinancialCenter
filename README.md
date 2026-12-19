@@ -1,13 +1,15 @@
-# Financial Center — PWA v1.10.0
+# Financial Center — PWA v1.11.0
 
 Live app: https://azrism-code.github.io/FinancialCenter/
 
 The deployed app is in `docs/` (GitHub Pages), with Firebase Google authentication and Firestore portfolios per user. `worker/` is the Cloudflare market-data relay, deployed by GitHub Actions. The older framework prototype outside `docs/` is not the deployed PWA.
 
-- Open a portfolio or watchlist card to add symbols, import CSV or reorder by handle. Swipe elsewhere to scroll.
-- Inside a watchlist use ייבוא to paste a column from Excel, paste comma-separated tickers, or load CSV/JSON. The dialog previews additions, duplicates and skipped entries before applying. It accepts numeric Israeli security IDs and US symbols. CSV can contain a Symbol, Ticker, סימול or מספר נייר column. JSON accepts an array of tickers, an array of instrument records, or an object containing symbols or items.
+- Open a portfolio or watchlist card to add symbols, import files or reorder by handle. Swipe elsewhere to scroll.
+- In סידור מניות, tap a checkbox or a stock name. Selections survive reordering and quote updates. Select all, clear or confirm removal of the selected entries and their alerts in the current list. Leaving sorting or switching portfolios clears the selection.
+- Settings imports files into the named portfolio. The file picker allows any MIME type. The app checks the selected file locally, previews it, and only applies changes after confirmation. Use one visible worksheet per import. Excel imports use stored values and dates. Password-protected files are unsupported. Plain symbol lists add missing securities without changing existing quantities or costs.
+- Inside a watchlist use ייבוא to paste a column from Excel, paste comma-separated tickers, or load XLSX, XLS, CSV, TXT or JSON. The dialog previews additions, duplicates and skipped entries before applying. It accepts numeric Israeli security IDs and US symbols. CSV can contain a Symbol, Ticker, סימול or מספר נייר column. JSON accepts an array of tickers, an array of instrument records, or an object containing symbols or items.
 - Watchlist imports append new instruments in input order. Existing entries keep their positions. Imported position fields are ignored. An app snapshot can also create a separate portfolio. The watchlist CSV and JSON buttons export the entire list, including names, native currencies, security numbers and last known prices when available.
-- Settings exports the selected portfolio as UTF-8 CSV with a BOM for Excel or as a version 1 JSON snapshot. CSV merges by symbol in the open portfolio. JSON creates a separate portfolio with alerts. Neither export contains provider credentials or cached charts.
+- Settings exports the selected portfolio as UTF-8 CSV with a BOM for Excel or as a version 1 JSON snapshot. Tables merge by symbol in the selected portfolio. An investment snapshot creates a separate portfolio with alerts. Neither export contains provider credentials or cached charts.
 - Portfolio open dates and purchase dates are optional. Enter them in Edit portfolio or the holding editor. Additional purchases use a quantity-weighted cost. The app tracks current holdings, not a tax ledger. CSV supports Purchase Date, Trade Date, Portfolio Open Date, ISO dates, DD/MM/YYYY and YYYYMMDD. Date or Price Date is the quote date only. Multiple buys are preserved in Purchase Lots. Sales reduce quantity and leave the date blank if the remaining lots are ambiguous.
 - Prices and average costs use native quote units (ILA for agorot). CSV reports value and gain in Value Currency (ILS or USD). Only display totals are rounded. Quote prices and percentages retain their decimals.
 - When available, Yahoo US premarket and after-hours moves appear below the daily change relative to the regular close. They do not change valuations. The display toggle in Settings applies to this device.
@@ -31,6 +33,7 @@ GitHub Pages serves `docs/` directly. Editing a single file needs no bundling or
 - `css/` contains base styles, themes, portfolio layout and transfer controls.
 - `js/state.js` holds application state and persistence. `js/app.js` handles navigation and rendering. `js/portfolios.js`, `js/lists.js`, `js/stock.js`, `js/editor.js` and `js/alerts.js` provide the views.
 - `js/transfers.js` handles import dialogs and downloads. `js/watchlists.js` normalizes symbols and handles watchlist files. `portfolio-io.js` handles investment snapshots and shared CSV helpers.
+- `js/import-files.js` reads tables and delegates Excel parsing to `js/excel-reader.js`. The worker loads the local [SheetJS CE 0.20.3 browser distribution](https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js) from `vendor/` under the included Apache 2.0 license (SHA-256 `cc015130aa8521e7f088f88898eba949ccdcbfb38df0bd129b44b7273c3a6f41`). No runtime CDN dependency.
 - `js/metrics.js`, `js/charts.js` and `valuation.js` calculate and display values. `quotes.js` calls the market data relay.
 - `sw.js` revalidates static assets individually with HTTP validators and caches the shell for offline loading. Sign-in, synchronization and live quotes require connectivity. When adding or removing a static asset, update the shell list and cache version in `sw.js` and run the shell test.
 

@@ -21,6 +21,8 @@ const assert = require('node:assert/strict');
       const urls = [
         './',
         './firebase-config.js',
+        './js/excel-reader.js',
+        './vendor/xlsx.full.min.js',
         ...Array.from(document.querySelectorAll('script[src], link[href]'), (el) => el.src || el.href),
       ];
       return (await Promise.all(urls.map(async (url) => ((await caches.match(url)) ? null : url)))).filter(
