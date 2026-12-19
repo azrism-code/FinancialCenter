@@ -53,8 +53,8 @@ function openImport(direct) {
     watch = target.kind === 'watchlist';
   hideSettings();
   const help = watch
-    ? 'ניתן להדביק סימולים ומספרי נייר מאקסל. יתווספו רק ניירות חדשים, ללא נתוני אחזקה.'
-    : 'ייבוא טבלה יעדכן את התיק הנבחר. קובץ גיבוי JSON ייצור תיק נפרד.';
+    ? 'בחר קובץ או הדבק סימולים ומספרי נייר. נתוני אחזקה לא ייובאו לרשימת מעקב.'
+    : 'טבלה עם כמויות ועלויות תעדכן גם אחזקות קיימות. רשימת סימולים בלבד תשמור על נתוני האחזקות שנשארות בתיק.';
   $('#modal').innerHTML =
     `<div class="dialog"><div class="transfer" role="dialog" aria-modal="true" aria-labelledby="importTitle">
     <h2 id="importTitle">${watch ? 'ייבוא לרשימת מעקב' : 'ייבוא מניות'}</h2>
@@ -71,8 +71,12 @@ function openImport(direct) {
       <textarea id="symbols" dir="ltr" rows="4" placeholder="AAPL&#10;MSFT&#10;1104488"></textarea>
     </div>
     <div id="targetChoice" hidden>
-      <label for="importTarget">יעד הייבוא</label>
-      <select id="importTarget"><option value="append">הוספה לרשימת המעקב</option><option value="create">יצירת תיק נפרד מהקובץ</option></select>
+      <label for="importTarget">איך לייבא את הרשימה?</label>
+      <select id="importTarget">
+        <option value="append">הוספה לרשימה הקיימת</option>
+        <option value="replace">החלפת הרשימה הקיימת</option>
+        <option value="create" hidden>יצירת תיק נפרד מהקובץ</option>
+      </select>
     </div>
     <div id="preview" class="note" role="status" aria-live="polite"></div>
     <div class="actions"><button class="btn" id="cancel">ביטול</button>
@@ -90,60 +94,88 @@ function openImport(direct) {
   function reset() {
     pending = null;
     apply.disabled = true;
+    apply.textContent = 'הוסף';
     preview.textContent = '';
+    choice.hidden = true;
+    dest.value = 'append';
+    dest.onchange = null;
+    dest.options[2].hidden = true;
+    apply.classList.remove('replace-action');
   }
+
   function present(raw, type) {
     reset();
     try {
       if (!raw.trim()) return;
       const data = type === 'json' ? JSON.parse(raw.replace(/^\uFEFF/, '')) : null;
-      if (
-        type === 'json' &&
-        ((!watch && data?.format === 'financial-center-portfolio') ||
-          (!choice.hidden && dest.value === 'create'))
-      ) {
-        pending = parsePortfolioJson(raw);
-        preview.textContent = `נמצאו ${pending.items.length} ניירות בתיק ${pending.name}. ייווצר תיק חדש ללא שינוי בתיקים הקיימים.`;
-        apply.textContent = 'צור תיק';
-      } else if (watch || type === 'json') {
-        const records = type === 'json' ? watchlistIO.readJson(data) : watchlistIO.readText(raw);
-        pending = watchlistIO.plan(records, target.items);
-        const { items, duplicates, skipped } = pending;
-        preview.textContent = `${items.length} ניירות חדשים · ${duplicates} כפילויות${skipped ? ' · ' + skipped + ' לא תקינים' : ''}\n${items
-          .slice(0, 8)
-          .map((x) => x.symbol)
-          .join(', ')}${items.length > 8 ? '…' : ''}`;
-        apply.textContent = items.length ? (watch ? 'הוסף לרשימה' : 'הוסף לתיק') : 'אין ניירות חדשים';
-      } else if (type === 'csv') {
-        pending = parsePortfolioCsv(raw);
-        const { items, columns, skipped, openedOn, sourceDate } = pending;
-        apply.textContent = 'הוסף';
-        preview.textContent = [
-          `${items.length} סימולים נקלטו, ${items.filter((x) => x.qty > 0).length} אחזקות. תאריכי קנייה ידועים ל־${items.filter((x) => x.purchaseDate).length} ניירות.`,
-          openedOn ? 'תאריך פתיחת התיק יעודכן ל־' + displayDay(openedOn) + '.' : '',
-          `כמות: ${columns.qty ? 'כן' : 'לא'} · מחיר קנייה: ${columns.avg ? 'כן' : 'לא'} · מחיר אחרון: ${columns.price ? 'כן' : 'לא'}${skipped ? ' · ' + skipped + ' שורות דולגו' : ''}`,
-          items
-            .slice(0, 8)
-            .map((x) => x.symbol)
-            .join(', '),
-          'המחירים משקפים את ' +
-            (sourceDate || 'מועד הייצוא') +
-            '. מכירות מופחתות מהכמות. העלות הממוצעת מחושבת מהקניות בלבד. ייבוא חוזר יעדכן אחזקות וישמור על שערים שהתקבלו מספק.',
-        ]
-          .filter(Boolean)
-          .join('\n');
-      } else if (type === 'paste' || type === 'symbols') {
-        const symbols = raw
-          .toUpperCase()
-          .split(/[\s,;]+/)
-          .filter(Boolean);
-        if (symbols.some((s) => !/^[A-Z0-9^][A-Z0-9.^_-]{0,19}$/.test(s)))
-          throw Error('יש להזין סימולים תקינים');
-        pending = watchlistIO.plan(symbols, target.items);
-        preview.textContent = `${pending.items.length} סימולים חדשים`;
-        apply.textContent = 'הוסף';
-      } else throw Error('יש לבחור קובץ מתאים.');
-      apply.disabled = !pending.items.length;
+      const snapshot = data?.format === 'financial-center-portfolio' && data.version === 1;
+      const investmentBackup = snapshot && data.kind !== 'watchlist';
+      if (snapshot) {
+        dest.options[2].hidden = false;
+        if (investmentBackup && !direct) dest.value = 'create';
+      }
+      // A complete investment backup restores a separate portfolio with its own alerts.
+      const fullRestore = investmentBackup && !watch;
+      choice.hidden = fullRestore;
+      dest.onchange = () => {
+        pending = null;
+        apply.disabled = true;
+        apply.classList.toggle('replace-action', dest.value === 'replace');
+        try {
+          if (fullRestore || dest.value === 'create') {
+            pending = parsePortfolioJson(raw);
+            preview.textContent = `נמצאו ${pending.items.length} ניירות בתיק ${pending.name}. ייווצר תיק חדש ללא שינוי בתיקים הקיימים.`;
+            apply.textContent = 'צור תיק';
+            apply.disabled = false;
+            return;
+          }
+          const replace = dest.value === 'replace';
+          const table = !watch && type === 'csv';
+          const result = table
+            ? parsePortfolioCsv(raw)
+            : watchlistIO.plan(
+                type === 'json' ? watchlistIO.readJson(data) : watchlistIO.readText(raw),
+                target.items,
+              );
+          const order = result.order || result.items.map((x) => x.symbol);
+          const desired = new Set(order);
+          const existing = target.items.filter((x) => desired.has(x.symbol)).length;
+          const added = order.length - existing;
+          const removed = replace ? target.items.filter((x) => !desired.has(x.symbol)) : [];
+          const alerts = replace ? target.alerts.filter((a) => !desired.has(a.symbol)).length : 0;
+          const notes = [];
+          if (table) {
+            notes.push(
+              `${order.length} סימולים נקלטו, ${result.items.filter((x) => x.qty > 0).length} אחזקות. תאריכי קנייה ידועים ל־${result.items.filter((x) => x.purchaseDate).length} ניירות.`,
+            );
+            if (result.openedOn) notes.push('תאריך פתיחת התיק יעודכן ל־' + displayDay(result.openedOn) + '.');
+          }
+          notes.push(`${added} ניירות חדשים · ${existing} קיימים · ${removed.length} יוסרו`);
+          const repeated = Math.max(0, (result.duplicates || 0) - existing);
+          if (repeated || result.skipped)
+            notes.push(
+              [
+                repeated ? `${repeated} כפילויות בקובץ` : '',
+                result.skipped ? `${result.skipped} לא תקינים` : '',
+              ]
+                .filter(Boolean)
+                .join(' · '),
+            );
+          notes.push(order.slice(0, 8).join(', ') + (order.length > 8 ? '…' : ''));
+          if (removed.length) notes.push('להסרה: ' + removed.map((x) => securityLabel(x).primary).join(', '));
+          if (alerts) notes.push(`גם ${alerts} התראות משויכות יימחקו.`);
+          if (replace && result.skipped) notes.push('כדי להחליף את הרשימה יש לתקן תחילה את השורות הלא תקינות.');
+          if (!replace && !table && !added) notes.push('אין ניירות חדשים להוספה.');
+          preview.textContent = notes.join('\n');
+          apply.textContent = replace ? 'החלף רשימה' : watch ? 'הוסף לרשימה' : 'הוסף לתיק';
+          apply.disabled = !order.length || (replace ? !!result.skipped : !table && !added);
+          pending = { ...result, order, replace, removed, alerts };
+        } catch (err) {
+          pending = null;
+          preview.textContent = err instanceof SyntaxError ? 'קובץ JSON אינו תקין' : err.message;
+        }
+      };
+      dest.onchange();
     } catch (err) {
       pending = null;
       preview.textContent = err instanceof SyntaxError ? 'קובץ JSON אינו תקין' : err.message;
@@ -193,14 +225,6 @@ function openImport(direct) {
         presentTable(importFiles.table(raw));
         return;
       }
-      if (watch && type === 'json') {
-        const data = JSON.parse(raw.replace(/^\uFEFF/, ''));
-        if (data?.format === 'financial-center-portfolio' && data.version === 1) {
-          choice.hidden = false;
-          dest.value = !direct && data.kind !== 'watchlist' ? 'create' : 'append';
-          dest.onchange = () => present(raw, type);
-        }
-      }
       present(raw, type);
     } catch (err) {
       if (ticket !== request || !file.isConnected) return;
@@ -219,9 +243,29 @@ function openImport(direct) {
       restorePortfolio(pending);
       return;
     }
+    if (pending.replace) {
+      const text = [
+        `להחליף את הרשימה ״${target.name}״?`,
+        `ברשימה החדשה יהיו ${pending.order.length} ניירות. יוסרו ${pending.removed.length} ניירות.`,
+        pending.alerts ? `יימחקו גם ${pending.alerts} התראות משויכות.` : '',
+        'לא ניתן לבטל פעולה זו.',
+      ]
+        .filter(Boolean)
+        .join('\n');
+      if (!confirm(text)) return;
+    }
     stopReorder();
-    if (pending.columns) mergePortfolioCsv(target, pending, (x) => window.marketQuotes?.clearQuote(x));
-    else target.items.push(...pending.items);
+    const next = { ...target, items: [...target.items] };
+    if (pending.columns) mergePortfolioCsv(next, pending, (x) => window.marketQuotes?.clearQuote(x));
+    else next.items.push(...pending.items);
+    if (pending.replace) {
+      const bySymbol = new Map(next.items.map((x) => [x.symbol, x]));
+      const keep = new Set(pending.order);
+      next.items = pending.order.map((symbol) => bySymbol.get(symbol));
+      next.alerts = target.alerts.filter((a) => keep.has(a.symbol));
+      if (!keep.has(selected)) selected = null;
+    }
+    Object.assign(target, next);
     listFilter = 'all';
     listSort = 'manual';
     tab = 'overview';

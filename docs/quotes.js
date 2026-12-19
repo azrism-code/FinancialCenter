@@ -9,7 +9,7 @@
   const relay=()=>localStorage.getItem(storage('relay')) || 'https://financial-center-quotes.azrism.workers.dev/';
   const preference=()=>['auto','yahoo','tiingo','tase'].includes(book.marketProvider)?book.marketProvider:'auto';
   const isIsraeli=symbol=>/^\d{6,8}$/.test(symbol);
-  const marketId=item=>['ILS','ILA'].includes(item.currency)&&isIsraeli(String(item.sourceSecurityNumber||''))?String(item.sourceSecurityNumber):item.symbol;
+  const marketId=item=>listings.localNumber(item)||item.symbol;
   const localItem=item=>isIsraeli(marketId(item));
   const message=code=>errors[code] || 'לא ניתן לעדכן נתונים';
   const status=text=>{quoteStatus=text;render();};

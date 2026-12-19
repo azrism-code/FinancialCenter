@@ -116,14 +116,16 @@ function parsePortfolioJson(raw) {
   }
   const seen = new Set(),
     items = data.items.map((raw) => {
-      const symbol = String(raw.symbol || '').toUpperCase();
+      const listing = listings.resolve(raw);
+      if (!listing) throw Error('חסר סימול מסחר תקין: ' + (raw.name || raw.symbol || ''));
+      const { symbol } = listing;
       if (!/^[A-Z0-9^][A-Z0-9.^_-]{0,19}$/.test(symbol) || seen.has(symbol))
         throw Error('סימול כפול או לא תקין: ' + symbol);
       seen.add(symbol);
       const qty = Number(raw.qty),
         avg = Number(raw.avg),
         price = Number(raw.price),
-        currency = String(raw.currency || valuation.unit({ symbol }));
+        currency = listing.currency || String(raw.currency || valuation.unit({ symbol }));
       if (
         ![qty, avg, price].every((n) => Number.isFinite(n) && n >= 0) ||
         !['USD', 'ILS', 'ILA'].includes(currency)
@@ -137,7 +139,7 @@ function parsePortfolioJson(raw) {
         price,
         currency,
         priceDate: String(raw.priceDate ?? asOf),
-        sourceSecurityNumber: String(raw.sourceSecurityNumber || ''),
+        ...listing,
         snapshotValueILS: Number(raw.snapshotValueILS) || 0,
         purchaseDate: readDay(raw.purchaseDate),
         history: [],
@@ -176,8 +178,8 @@ function parsePortfolioCsv(raw) {
     const i = exact(...names);
     return i >= 0 ? i : headers.findIndex((h) => names.some((n) => h.includes(n)));
   };
-  const si = find('symbol', 'ticker', 'סימול'),
-    ni = find('company name', 'security name', 'name', 'שם'),
+  const { symbol: si, ticker, number, exchange, currency: ci } = listings.columns(headers);
+  const ni = find('company name', 'security name', 'name', 'שם'),
     qi = find('quantity', 'shares', 'units', 'כמות'),
     ai = find(
       'purchase price',
@@ -190,8 +192,6 @@ function parsePortfolioCsv(raw) {
     pi = find('current price', 'market price', 'last price', 'last trade price', 'מחיר אחרון'),
     ti = find('transaction type', 'סוג עסקה'),
     di = exact('price date', 'date', 'תאריך', 'תאריך שער'),
-    ci = exact('currency', 'מטבע'),
-    number = exact('security number', 'מספר נייר'),
     buy = exact(
       'purchase date',
       'purchasedate',
@@ -204,18 +204,25 @@ function parsePortfolioCsv(raw) {
     ),
     opened = exact('portfolio open date', 'openedon', 'portfolio date', 'תאריך פתיחת תיק', 'תאריך פתיחת התיק'),
     lots = exact('purchase lots');
-  if (si < 0 && number < 0) throw Error('לא נמצאה עמודת Symbol/Ticker. אפשר לייבא רשימת סימולים בהדבקה.');
+  if (si < 0 && ticker < 0 && number < 0)
+    throw Error('לא נמצאה עמודת Symbol/Ticker. אפשר לייבא רשימת סימולים בהדבקה.');
   const map = new Map();
   let skipped = 0,
     openedOn = '';
   for (const r of rows.slice(1)) {
-    const symbol = String(r[si]?.trim() || r[number] || '')
-      .trim()
-      .toUpperCase();
-    if (!/^[A-Z0-9^][A-Z0-9.^_-]{0,19}$/.test(symbol) || (/^\d+$/.test(symbol) && !/^\d{6,8}$/.test(symbol))) {
+    const listing = listings.resolve({
+      ticker: r[ticker],
+      symbol: r[si],
+      name: r[ni],
+      sourceSecurityNumber: r[number],
+      currency: r[ci],
+      exchange: r[exchange],
+    });
+    if (!listing) {
       skipped++;
       continue;
     }
+    const { symbol } = listing;
     const opening = readDay(r[opened]);
     if (opening && openedOn && openedOn !== opening) throw Error('נמצאו תאריכי פתיחת תיק שונים');
     openedOn = opening || openedOn;
@@ -231,13 +238,8 @@ function parsePortfolioCsv(raw) {
         buys: [],
         sold: 0,
       });
-    const x = map.get(symbol),
-      unit = String(r[ci] || '')
-        .trim()
-        .toUpperCase();
-    if (['ILS', 'USD', 'ILA'].includes(unit)) x.currency = unit;
-    else if (/^\d{6,8}$/.test(symbol)) x.currency = 'ILA';
-    if (r[number]) x.sourceSecurityNumber = r[number].trim();
+    const x = map.get(symbol);
+    Object.assign(x, listing);
     if (r[ni]) x.name = r[ni].trim().replace(/^'(?=[=+@\-\t\r\n])/, '');
     if (r[pi]) {
       x.price = numeric(r[pi]);
@@ -291,6 +293,7 @@ function mergePortfolioCsv(portfolio, parsed, clearQuote) {
     }
     if (x.name) old.name = x.name;
     if (x.sourceSecurityNumber) old.sourceSecurityNumber = x.sourceSecurityNumber;
+    if (x.market && (!old.currency || old.currency === x.currency)) old.market = x.market;
     if (!old.currency && x.currency) old.currency = x.currency;
     const scale =
       x.currency === 'ILS' && old.currency === 'ILA'
@@ -330,6 +333,7 @@ function portfolioSnapshot(p) {
       symbol: x.symbol,
       name: x.name || '',
       currency: valuation.unit(x),
+      market: x.market || '',
       qty: Number(x.qty) || 0,
       avg: Number(x.avg) || 0,
       price: Number(x.price) || 0,
@@ -361,6 +365,7 @@ function portfolioCsv(portfolio) {
       'Profit/Loss',
       'Profit/Loss %',
       'Purchase Lots',
+      'Exchange',
     ],
   ];
   for (const x of snapshot.items) {
@@ -385,6 +390,7 @@ function portfolioCsv(portfolio) {
       gain ? (x.qty * (x.price - x.avg)) / scale : '',
       gain ? ((x.price - x.avg) / x.avg) * 100 : '',
       x.lots.length ? JSON.stringify(x.lots) : '',
+      x.market || '',
     ]);
   }
   return csvDocument(rows);

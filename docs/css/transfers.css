@@ -45,3 +45,23 @@
     font-size: 0.83rem;
   }
 }
+#targetChoice {
+  margin: 12px 0;
+}
+#targetChoice label {
+  font-weight: 700;
+  margin-top: 0;
+}
+#targetChoice select {
+  width: 100%;
+  min-height: 44px;
+}
+.transfer #preview {
+  max-height: 24vh;
+  overflow: auto;
+}
+:root[data-theme] .transfer #apply.replace-action {
+  color: #fff;
+  background: #b5223e;
+  border-color: #b5223e;
+}

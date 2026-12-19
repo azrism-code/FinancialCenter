@@ -3,7 +3,7 @@ const test = require('node:test'),
   vm = require('node:vm'),
   fs = require('node:fs');
 const io = vm.createContext({});
-for (const file of ['valuation', 'portfolio-io', 'js/watchlists'])
+for (const file of ['valuation', 'js/listings', 'portfolio-io', 'js/watchlists'])
   vm.runInContext(fs.readFileSync('docs/' + file + '.js', 'utf8'), io);
 const watch = vm.runInContext('watchlistIO', io);
 
@@ -73,4 +73,60 @@ test('watchlist CSV and JSON round-trip public fields only, with Hebrew and quot
     assert.equal(items[1].name, 'מגה אור');
     assert.equal(watch.plan(items, list.items).items.length, 0);
   }
+});
+
+test('US symbols ignore broker numbers in mixed files, including duplicate detection', () => {
+  const raw =
+    'סימול,מספר נייר,שם,בורסה,מטבע מסחר\nXPEV,1104488,XPeng Inc.,,\nMSFT,1104488,Microsoft,NASDAQ,₪\n,1104488,מגה אור,תל אביב,אגורות\nSMH,9876543,VanEck,,דולר\n,6543210,Unknown,NYSE,USD';
+  const p = watch.plan(watch.readText(raw));
+  assert.equal(p.items.map((x) => x.symbol).join(','), 'XPEV,MSFT,1104488,SMH');
+  assert.equal(p.skipped, 1);
+  for (const x of p.items.filter((x) => x.symbol !== '1104488')) {
+    assert.equal(x.currency, 'USD');
+    assert.equal(x.sourceSecurityNumber, '');
+  }
+  assert.equal(p.items[2].currency, 'ILA');
+  assert.equal(
+    io
+      .parsePortfolioCsv(raw)
+      .items.map((x) => x.market)
+      .join(','),
+    'US,US,IL,US',
+  );
+  assert.equal(
+    watch.plan([{ symbol: '5432109', name: 'XPeng Inc.', currency: 'USD' }]).items[0].symbol,
+    'XPEV',
+  );
+  const dual = watch.plan(
+    watch.readText('Symbol,Exchange,Security Number\nCAMT,NASDAQ,1095264\nCAMT,TASE,1095264'),
+  );
+  assert.equal(dual.items.map((x) => x.symbol).join(','), 'CAMT,1095264');
+});
+test('legacy repair drops stale local data, keeps lots and leaves Israeli aliases alone', () => {
+  const repair = vm.runInContext('listings.repair', io);
+  const p = {
+    kind: 'watchlist',
+    items: [
+      {
+        symbol: 'XPEV',
+        sourceSecurityNumber: '1234567',
+        currency: 'ILA',
+        quoteSource: 'TASE',
+        price: 6000,
+        history: [5, 6],
+        historySource: 'TASE',
+        qty: 2,
+        avg: 17,
+      },
+      { symbol: 'NVDA', sourceSecurityNumber: '7654321', currency: 'ILA', quoteError: 'bad' },
+      { symbol: 'MGOR.TA', sourceSecurityNumber: '1104488', currency: 'ILA', quoteSource: 'TASE' },
+    ],
+  };
+  assert.ok(repair(p));
+  assert.ok(!repair(p));
+  assert.equal(p.items[0].quoteSource, undefined);
+  assert.equal(p.items[0].history.length, 0);
+  assert.equal(p.items[0].avg, 17);
+  assert.equal(p.items[1].currency, 'USD');
+  assert.equal(p.items[2].currency, 'ILA');
 });

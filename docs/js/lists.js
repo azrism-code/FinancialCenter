@@ -1,12 +1,7 @@
 function sortableValue(x) {
   return value(x) * (valuation.factor(x, portfolioCurrency(), fxRate()) ?? 0);
 }
-function localNumber(x) {
-  if (/^\d{6,8}$/.test(x.symbol)) return String(x.symbol);
-  if (['ILA', 'ILS'].includes(x.currency) && /^\d{6,8}$/.test(x.sourceSecurityNumber))
-    return String(x.sourceSecurityNumber);
-  return '';
-}
+const localNumber = listings.localNumber;
 function securityLabel(x) {
   const number = localNumber(x);
   const local = number || /\.TA$/i.test(x.symbol);

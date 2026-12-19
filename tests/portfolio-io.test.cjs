@@ -1,6 +1,6 @@
 const test=require('node:test'),assert=require('node:assert/strict'),vm=require('node:vm'),fs=require('node:fs');
 const io=vm.createContext({});
-for(const script of ['valuation','portfolio-io'])vm.runInContext(fs.readFileSync('docs/'+script+'.js','utf8'),io);
+for(const script of ['valuation','js/listings','portfolio-io'])vm.runInContext(fs.readFileSync('docs/'+script+'.js','utf8'),io);
 const p={name:'תיק, "בדיקה"',kind:'investment',openedOn:'2024-01-01',items:[
   {symbol:'1234567',name:'שם, "בעברית"',qty:3.5,avg:1215.125,price:1295.37,currency:'ILA',priceDate:'2025-01-07',purchaseDate:'2024-02-03'},
   {symbol:'US',name:'=2+2',price:103.125,currency:'USD',...io.purchaseSummary([{qty:2,avg:90,purchaseDate:'2024-11-03'},{qty:1,avg:105,purchaseDate:'2025-01-01'}])},

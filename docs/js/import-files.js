@@ -52,13 +52,10 @@ const importFiles = (() => {
   }
   function normalize(rows) {
     if (!rows.length) throw Error('לא נמצאו נתונים בקובץ.');
-    const header = rows.findIndex((row) =>
-      row.some((h) =>
-        /^(symbol|ticker|security ?number|security_number|סימול(?: מניה)?|מספר (?:ה?נייר(?: ערך)?|ני["״]ע))$/i.test(
-          h.trim(),
-        ),
-      ),
-    );
+    const header = rows.findIndex((row) => {
+      const ids = listings.columns(row);
+      return ids.ticker >= 0 || ids.symbol >= 0 || ids.number >= 0;
+    });
     if (header < 0) {
       // No headings: treat this as a ticker list, not a positional update.
       const symbols = rows.flatMap((row) => row.flatMap((v) => v.trim().split(/[\s,;]+/))).filter(Boolean);
@@ -73,9 +70,6 @@ const importFiles = (() => {
     }
     const data = rows.slice(header);
     if (data.length < 2) throw Error('אין שורות נתונים מתחת לכותרות.');
-    data[0] = data[0].map((h) =>
-      /^(security[ _]?number|מספר (?:ה?נייר(?: ערך)?|ני["״]ע))$/i.test(h.trim()) ? 'Security Number' : h,
-    );
     return { type: 'csv', raw: csvDocument(data) };
   }
   return { read, table, normalize };

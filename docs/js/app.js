@@ -191,6 +191,7 @@ window.loadPortfolio = (user, portfolio) => {
     }
   } catch {}
   let seeded = false;
+  const repaired = book.portfolios.map(listings.repair).some(Boolean);
   if (!book.portfolios.some((x) => x.familyInitialized)) {
     seeded = ensureFamilyPortfolios();
     book.portfolios[0].familyInitialized = true;
@@ -207,7 +208,7 @@ window.loadPortfolio = (user, portfolio) => {
   localStorage.setItem(KEY, JSON.stringify(book));
   $('#sync').textContent = 'מסונכרן';
   render();
-  if (restoreLocal || seeded || !Array.isArray(portfolio?.portfolios)) save();
+  if (repaired || restoreLocal || seeded || !Array.isArray(portfolio?.portfolios)) save();
   window.marketQuotes?.onPortfolioLoaded(user.uid);
 };
 window.unloadPortfolio = () => {
