@@ -1,10 +1,12 @@
-# Financial Center — PWA v1.9.0
+# Financial Center — PWA v1.10.0
 
 Live app: https://azrism-code.github.io/FinancialCenter/
 
 The deployed app is in `docs/` (GitHub Pages), with Firebase Google authentication and Firestore portfolios per user. `worker/` is the Cloudflare market-data relay, deployed by GitHub Actions. The older framework prototype outside `docs/` is not the deployed PWA.
 
-- Open a portfolio or watchlist card to add symbols, import CSV or reorder by handle. Swipe elsewhere to scroll. JSON snapshots create new portfolios.
+- Open a portfolio or watchlist card to add symbols, import CSV or reorder by handle. Swipe elsewhere to scroll.
+- Inside a watchlist use ייבוא to paste a column from Excel, paste comma-separated tickers, or load CSV/JSON. The dialog previews additions, duplicates and skipped entries before applying. It accepts numeric Israeli security IDs and US symbols. CSV can contain a Symbol, Ticker, סימול or מספר נייר column. JSON accepts an array of tickers, an array of instrument records, or an object containing symbols or items.
+- Watchlist imports append new instruments in input order. Existing entries keep their positions. Imported position fields are ignored. An app snapshot can also create a separate portfolio. The watchlist CSV and JSON buttons export the entire list, including names, native currencies, security numbers and last known prices when available.
 - Settings exports the selected portfolio as UTF-8 CSV with a BOM for Excel or as a version 1 JSON snapshot. CSV merges by symbol in the open portfolio. JSON creates a separate portfolio with alerts. Neither export contains provider credentials or cached charts.
 - Portfolio open dates and purchase dates are optional. Enter them in Edit portfolio or the holding editor. Additional purchases use a quantity-weighted cost. The app tracks current holdings, not a tax ledger. CSV supports Purchase Date, Trade Date, Portfolio Open Date, ISO dates, DD/MM/YYYY and YYYYMMDD. Date or Price Date is the quote date only. Multiple buys are preserved in Purchase Lots. Sales reduce quantity and leave the date blank if the remaining lots are ambiguous.
 - Prices and average costs use native quote units (ILA for agorot). CSV reports value and gain in Value Currency (ILS or USD). Only display totals are rounded. Quote prices and percentages retain their decimals.
@@ -22,6 +24,18 @@ The deployed app is in `docs/` (GitHub Pages), with Firebase Google authenticati
 - Reimport preserves provider prices. Failed updates retain the last value with its source/date and an error.
 - Yahoo index and exchange-suffixed symbols are accepted. Different holding currencies are not silently summed.
 
+## PWA source layout
+
+GitHub Pages serves `docs/` directly. Editing a single file needs no bundling or compilation. The HTML shell orders classic scripts, which share the existing application state. Firebase uses a module for its SDK imports.
+
+- `css/` contains base styles, themes, portfolio layout and transfer controls.
+- `js/state.js` holds application state and persistence. `js/app.js` handles navigation and rendering. `js/portfolios.js`, `js/lists.js`, `js/stock.js`, `js/editor.js` and `js/alerts.js` provide the views.
+- `js/transfers.js` handles import dialogs and downloads. `js/watchlists.js` normalizes symbols and handles watchlist files. `portfolio-io.js` handles investment snapshots and shared CSV helpers.
+- `js/metrics.js`, `js/charts.js` and `valuation.js` calculate and display values. `quotes.js` calls the market data relay.
+- `sw.js` revalidates static assets individually with HTTP validators and caches the shell for offline loading. Sign-in, synchronization and live quotes require connectivity. When adding or removing a static asset, update the shell list and cache version in `sw.js` and run the shell test.
+
+## Local verification
+
 Serve `docs/` locally with `python -m http.server 8765 --directory docs`. Market requests require the deployed origin, so use the mocked UI test locally. Run core checks with `node --test tests/*.test.*`.
 
-Run `node tests/ui-market-data.cjs`, `node tests/ui-portfolios.cjs`, `node tests/ui-order.cjs` and `node tests/ui-export.cjs` with the local server running and Playwright available. See `worker/README.md` for API behavior, deployment and UI checks. Do not commit portfolio exports or API keys. Background alerts and push notifications are not implemented.
+Run each `tests/ui-*.cjs` script using Node and Playwright while the local server is running. See `worker/README.md` for API behavior, deployment and UI checks. Do not commit portfolio exports or API keys. Background alerts and push notifications are not implemented.

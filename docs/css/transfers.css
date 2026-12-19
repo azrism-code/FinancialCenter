@@ -1,0 +1,47 @@
+.watch-actions {
+  display: grid;
+  grid-template-columns: 1fr 1.2fr 1.2fr;
+  gap: 8px;
+  margin: 0 0 14px;
+  max-width: 460px;
+}
+.watch-actions button {
+  min-height: 42px;
+  padding: 8px 4px;
+  font-size: 0.91rem;
+}
+.watch-actions button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.transfer label {
+  display: block;
+  margin: 16px 0 6px;
+}
+.transfer [hidden] {
+  display: none;
+}
+.transfer textarea {
+  resize: vertical;
+  text-align: left;
+}
+.transfer input[type='file'] {
+  padding: 10px;
+  max-width: 100%;
+}
+.transfer #preview {
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+  margin-top: 12px;
+}
+.transfer .actions {
+  flex-wrap: wrap;
+}
+@media (max-width: 359px) {
+  .watch-actions {
+    gap: 4px;
+  }
+  .watch-actions button {
+    font-size: 0.83rem;
+  }
+}
