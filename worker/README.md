@@ -1,4 +1,4 @@
-# Financial Center market data relay — v1.7.8
+# Financial Center market data relay — v1.8.0
 
 The PWA uses this Cloudflare Worker for Yahoo chart data and Tiingo's documented APIs. Yahoo is an unofficial integration and may throttle or restrict access. A successful response from one execution environment is not evidence that another environment works; smoke-test the deployed Worker.
 
@@ -9,6 +9,7 @@ For personal use, Israeli mutual funds with a seven-digit `5xxxxxx` number use T
 All routes require the Financial Center Origin, `https://azrism-code.github.io`. GET and OPTIONS are allowed. Origin checking limits browser callers; it is not authentication.
 
 - `/health`: version and supported providers.
+- `/fx` returns a fixed Yahoo USD/ILS quote with `pair`, shekels per dollar in `rate`, timestamp `time` in milliseconds, and `source`. It requires no API token. The client checks freshness and labels cached fallback.
 - `/market?provider=yahoo|tiingo|tase&symbols=UPS,CCL`: up to eight symbols. TASE accepts numeric local securities and mutual-fund IDs. Returns normalized `quotes` and per-symbol `errors`.
 - `/series?provider=yahoo|tiingo|tase&symbol=UPS&kind=daily|intraday`: chart points with source, currency, exchange timezone and session date. The local TASE source supports daily history only.
 - Legacy `/quotes` and `/history` routes remain for older installed clients.

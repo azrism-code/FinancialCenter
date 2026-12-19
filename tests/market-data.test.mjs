@@ -42,3 +42,18 @@ test('Worker resolves a TASE share by security number and returns delayed quote'
     assert.equal(market.quotes[0].price,30680);assert.equal(market.quotes[0].source,'TASE');assert.deepEqual(market.errors,[]);
   } finally {globalThis.fetch=oldFetch;}
 });
+test('FX route uses a fixed USD/ILS pair, rejects mismatched metadata and respects Origin',async()=>{
+  const original=globalThis.fetch;
+  const meta={symbol:'USDILS=X',currency:'ILS',regularMarketPrice:3.75,regularMarketTime:1790000000};
+  globalThis.fetch=async url=>{
+    assert.match(url,/\/USDILS%3DX\?/);
+    return Response.json({chart:{result:[{meta}]}});
+  };
+  try{
+    const url='https://relay.example/fx?symbol=OTHER';
+    const fx=()=>worker.fetch(new Request(url,{headers:{Origin:'https://azrism-code.github.io'}}));
+    assert.equal((await worker.fetch(new Request(url))).status,403);
+    assert.deepEqual(await (await fx()).json(),{pair:'USDILS',rate:3.75,time:1790000000000,source:'Yahoo'});
+    meta.currency='USD';assert.equal((await fx()).status,502);
+  }finally{globalThis.fetch=original}
+});

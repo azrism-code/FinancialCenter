@@ -35,6 +35,15 @@ async function yahooChart(symbol, kind = 'quote') {
   if (!result?.meta || body.chart.error) throw new MarketError('unsupported_symbol', 404);
   return result;
 }
+async function dollarShekel() {
+  // Only a fixed FX pair is accepted. Do not widen the ticker allowlist.
+  const {meta} = await yahooChart('USDILS=X');
+  if (!['USDILS=X','ILS=X'].includes(meta.symbol) || meta.currency !== 'ILS' ||
+      !positive(meta.regularMarketPrice) || !positive(meta.regularMarketTime)) {
+    throw new MarketError('invalid_response');
+  }
+  return {pair:'USDILS', rate:meta.regularMarketPrice, time:meta.regularMarketTime*1000, source:'Yahoo'};
+}
 async function mayaFund(symbol) {
   if (!FUND_SYMBOL.test(symbol)) throw new MarketError('unsupported_symbol', 404);
   const data = await jsonFetch(`https://maya.tase.co.il/api/v1/funds/mutual/${symbol}`, null, 900);
@@ -241,7 +250,8 @@ export default { async fetch(request) {
   const url=new URL(request.url);
   try {
     if(['/quotes','/history'].includes(url.pathname))return await legacy(url,request);
-    if(url.pathname==='/health')return reply({version:'1.7.8',providers:['yahoo','tiingo','tase']});
+    if(url.pathname==='/health')return reply({version:'1.8.0',providers:['yahoo','tiingo','tase']});
+    if(url.pathname==='/fx')return reply(await dollarShekel());
     if(url.pathname==='/lookup')return reply(await lookup(url));
     const provider=url.searchParams.get('provider')||'yahoo';
     if(!['yahoo','tiingo','tase'].includes(provider))throw new MarketError('invalid_provider',400);
