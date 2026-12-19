@@ -80,7 +80,7 @@
     }
     item.price=q.price;item.quoteTime=q.quoteTime;item.quoteFetched=Date.now();item.quoteSource=q.source;item.quoteKind=q.quoteKind;item.quoteSessionDate=q.sessionDate;item.quoteFallback=!!q.fallback;item.quoteError='';
     item.currency=q.currency||valuation.unit(item);item.exchangeTimezone=q.timezone||'America/New_York';
-    if(q.name)item.name=q.name;
+    if(q.name&&!(localItem(item)&&item.name&&item.name!==item.symbol))item.name=q.name;
     item.prevClose=validPrice(q.prevClose)?q.prevClose:null;item.dayChange=validPrice(q.prevClose)?(q.price/q.prevClose-1)*100:null;
     for(const key of ['open','high','low','volume'])item['market'+key[0].toUpperCase()+key.slice(1)]=Number.isFinite(q[key])?q[key]:null;
     return true;
@@ -171,8 +171,21 @@
   async function diagnose() {
     const output=document.getElementById('quoteTestResult');if(!output)return;output.textContent='בודק את UPS מול שני הספקים…';
     const rows=[];
-    for(const provider of ['yahoo','tiingo']){try{const r=await market(['UPS'],provider),q=r.quotes[0];rows.push(q?`${labels[provider]}: ${fmt(q.price)} · ${validPrice(q.prevClose)?fmt((q.price/q.prevClose-1)*100)+'%':'ללא סגירה קודמת'} · ${q.sessionDate} · ${q.quoteKind==='close'?'סגירה':'במהלך המסחר'}`:`${labels[provider]}: ${message(r.errors[0]?.code)}`);}catch(e){rows.push(`${labels[provider]}: ${e.message}`);}}
-    if(output.isConnected)output.textContent=rows.join('\n');
+    for(const provider of ['yahoo','tiingo']){
+      const line=document.createElement('div');
+      try{
+        const r=await market(['UPS'],provider),q=r.quotes[0];
+        if(q){
+          line.textContent=`${labels[provider]}: ${fmt(q.price)} · `;
+          const change=document.createElement('bdi'),m=metric(q.price,q.prevClose);
+          change.className=metricClass(m);change.dir='ltr';
+          change.textContent=m?fmt(m.pct)+'%':'ללא סגירה קודמת';
+          line.append(change,` · ${q.sessionDate} · ${q.quoteKind==='close'?'סגירה':'במהלך המסחר'}`)
+        }else line.textContent=`${labels[provider]}: ${message(r.errors[0]?.code)}`
+      }catch(e){line.textContent=`${labels[provider]}: ${e.message}`}
+      rows.push(line)
+    }
+    if(output.isConnected)output.replaceChildren(...rows);
   }
   window.marketQuotes={
     updateFx,onPortfolioLoaded(newUid){reset();uid=newUid;if(tab==='dashboard')refreshDashboard();else refresh();},onSignOut(){reset();uid='';quoteStatus='';},refreshNow(){return tab==='dashboard'?refreshDashboard(true):refresh(true);},refreshDashboard,lookup(parameters){return query('lookup',parameters,'yahoo');},primeHistory,
