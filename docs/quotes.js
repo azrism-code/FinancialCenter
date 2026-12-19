@@ -76,6 +76,7 @@
       if (![item.currency,q.currency].every(c=>['ILA','ILS'].includes(c))) return false;
       const scale = q.currency === 'ILA' ? 100 : .01;
       if (item.avg) item.avg *= scale;
+      for (const lot of item.lots || []) lot.avg *= scale;
       if (item.historySource==='manual') item.history = (item.history||[]).map(v=>v*scale);
     }
     item.price=q.price;item.quoteTime=q.quoteTime;item.quoteFetched=Date.now();item.quoteSource=q.source;item.quoteKind=q.quoteKind;item.quoteSessionDate=q.sessionDate;item.quoteFallback=!!q.fallback;item.quoteError='';

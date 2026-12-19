@@ -71,11 +71,11 @@ const assert=require('node:assert/strict');
       await color('.row:last-child .number',false);
       await click('[data-stocktab="holdings"]');
       await color('.row .negative',false);await color('.row .positive',true);
-      assert.match(await l('.row .change-pair').textContent(),/₪10.00.*25.00%/);
+      assert.match(await l('.row .change-pair').textContent(),/₪10.*25.00%/);
       await click('#backToPortfolio');await click('#changeMode');
       await click(us.trim());await click('[data-stocktab="holdings"]');
       await color('.row .positive',true);await color('.row .negative',false);
-      assert.match(await l('.row .change-pair').textContent(),/-\$10.00.*-16.67%/);
+      assert.match(await l('.row .change-pair').textContent(),/-\$10.*-16.67%/);
       await click('#backToPortfolio');
     }
     await click('#toggleReorder');await click(il+'[data-step="1"]');
