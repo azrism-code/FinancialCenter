@@ -18,7 +18,7 @@ const watchlistIO = (() => {
 
   function plan(records, current = []) {
     if (!Array.isArray(records)) throw Error('יש לבחור קובץ עם רשימת סימולים או מספרי נייר.');
-    const keys = (x) => [x.symbol, listings.localNumber(x)].filter(Boolean);
+    const keys = listings.keys;
     const old = new Map();
     for (const x of current) for (const k of keys(x)) old.set(k, x);
     const seen = new Set(),
@@ -62,12 +62,16 @@ const watchlistIO = (() => {
     if (!rows.length) return [];
     const headers = rows[0].map((h) => h.trim().toLowerCase());
     const col = (...keys) => headers.findIndex((h) => keys.includes(h));
-    const { symbol: sym, ticker, number, exchange, currency, name } = listings.columns(headers);
+    const { symbol: sym, ticker, number, exchange, currency, name, purchaseDate } = listings.columns(headers);
     if (sym < 0 && ticker < 0 && number < 0) {
       // Unlabelled lists may be pasted vertically or horizontally.
       return rows.flatMap((row) => row.flatMap((cell) => cell.split(/[\s,;\t]+/))).filter(Boolean);
     }
     const price = col('current price', 'price', 'last price', 'market price', 'שער', 'שער אחרון', 'מחיר אחרון');
+    const action = col('transaction type', 'סוג עסקה', 'סוג פעולה', 'פעולה');
+    const qty = col('quantity', 'shares', 'units', 'כמות');
+    const avg = col('purchase price', 'average cost', 'מחיר קנייה', 'מחיר קניה');
+    const lots = col('purchase lots');
     const date = col('price date', 'date', 'תאריך שער', 'תאריך');
     return rows.slice(1).map((row) => ({
       symbol: row[sym]?.trim(),
@@ -78,6 +82,11 @@ const watchlistIO = (() => {
       price: row[price],
       currency: row[currency],
       priceDate: row[date],
+      purchaseDate: row[purchaseDate],
+      transactionType: row[action],
+      qty: row[qty],
+      avg: row[avg],
+      lots: row[lots],
     }));
   }
 

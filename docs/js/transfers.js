@@ -53,8 +53,8 @@ function openImport(direct) {
     watch = target.kind === 'watchlist';
   hideSettings();
   const help = watch
-    ? 'בחר קובץ או הדבק סימולים ומספרי נייר. נתוני אחזקה לא ייובאו לרשימת מעקב.'
-    : 'טבלה עם כמויות ועלויות תעדכן גם אחזקות קיימות. רשימת סימולים בלבד תשמור על נתוני האחזקות שנשארות בתיק.';
+    ? 'בחר קובץ או הדבק סימולים. כמויות ועלויות לא ייובאו לרשימת מעקב.'
+    : 'בחר קובץ או הדבק סימולים. אחרי הבחירה תוכל לבדוק את השינויים לפני השמירה.';
   $('#modal').innerHTML =
     `<div class="dialog"><div class="transfer" role="dialog" aria-modal="true" aria-labelledby="importTitle">
     <h2 id="importTitle">${watch ? 'ייבוא לרשימת מעקב' : 'ייבוא מניות'}</h2>
@@ -73,7 +73,9 @@ function openImport(direct) {
     <div id="targetChoice" hidden>
       <label for="importTarget">איך לייבא את הרשימה?</label>
       <select id="importTarget">
-        <option value="append">הוספה לרשימה הקיימת</option>
+        <option value="append">הוספת ניירות חדשים בלבד</option>
+        <option value="merge">מיזוג תאריכי קנייה בלבד</option>
+        <option value="update" hidden>הוספה ועדכון אחזקות</option>
         <option value="replace">החלפת הרשימה הקיימת</option>
         <option value="create" hidden>יצירת תיק נפרד מהקובץ</option>
       </select>
@@ -99,7 +101,7 @@ function openImport(direct) {
     choice.hidden = true;
     dest.value = 'append';
     dest.onchange = null;
-    dest.options[2].hidden = true;
+    for (const option of dest.options) option.hidden = ['create', 'update'].includes(option.value);
     apply.classList.remove('replace-action');
   }
 
@@ -111,18 +113,42 @@ function openImport(direct) {
       const snapshot = data?.format === 'financial-center-portfolio' && data.version === 1;
       const investmentBackup = snapshot && data.kind !== 'watchlist';
       if (snapshot) {
-        dest.options[2].hidden = false;
+        dest.querySelector('[value="create"]').hidden = false;
         if (investmentBackup && !direct) dest.value = 'create';
       }
       // A complete investment backup restores a separate portfolio with its own alerts.
       const fullRestore = investmentBackup && !watch;
-      choice.hidden = fullRestore;
+      const table = !watch && type === 'csv';
+      const records = type === 'json' ? watchlistIO.readJson(data) : watchlistIO.readText(raw);
+      const merge = dateMerge.plan(records, target.items);
+      if (!snapshot && (merge.matched || merge.ambiguous.length)) dest.value = 'merge';
+      dest.querySelector('[value="update"]').hidden = !table;
+      for (const mode of ['append', 'replace']) dest.querySelector(`[value="${mode}"]`).hidden = fullRestore;
+      choice.hidden = false;
       dest.onchange = () => {
         pending = null;
         apply.disabled = true;
         apply.classList.toggle('replace-action', dest.value === 'replace');
         try {
-          if (fullRestore || dest.value === 'create') {
+          if (dest.value === 'merge') {
+            pending = merge;
+            apply.textContent = 'עדכן תאריכים';
+            apply.disabled = !merge.changes.length;
+            preview.textContent = [
+              'רק תאריכי קנייה יעודכנו. הרשימה, הכמויות והעלויות יישמרו.',
+              `${merge.changes.length} לעדכון · ${merge.same} ללא שינוי · ${merge.unmatched} לא נמצאו בתיק`,
+              merge.skipped ? `${merge.skipped} שורות ללא תאריך קנייה תקין או ללא זיהוי מתאים` : '',
+              merge.ambiguous.length ? 'התאמה לא חד־משמעית, דילגנו על ' + merge.ambiguous.join(', ') : '',
+              ...merge.changes.map(
+                ({ item, target, day }) =>
+                  `\u2066${item.symbol}\u2069 · ${target.purchaseDate ? 'מ־' + displayDay(target.purchaseDate) + ' ' : ''}ל־${displayDay(day)}`,
+              ),
+            ]
+              .filter(Boolean)
+              .join('\n');
+            return;
+          }
+          if (dest.value === 'create') {
             pending = parsePortfolioJson(raw);
             preview.textContent = `נמצאו ${pending.items.length} ניירות בתיק ${pending.name}. ייווצר תיק חדש ללא שינוי בתיקים הקיימים.`;
             apply.textContent = 'צור תיק';
@@ -130,21 +156,39 @@ function openImport(direct) {
             return;
           }
           const replace = dest.value === 'replace';
-          const table = !watch && type === 'csv';
-          const result = table
-            ? parsePortfolioCsv(raw)
-            : watchlistIO.plan(
-                type === 'json' ? watchlistIO.readJson(data) : watchlistIO.readText(raw),
-                target.items,
-              );
+          const update = dest.value === 'update';
+          const result = table ? parsePortfolioCsv(raw) : watchlistIO.plan(records, target.items);
+          if (table) {
+            const existingKeys = new Map();
+            for (const x of target.items) for (const k of listings.keys(x)) existingKeys.set(k, x.symbol);
+            const unique = new Map();
+            for (const x of result.items) {
+              const match = listings
+                .keys(x)
+                .map((k) => existingKeys.get(k))
+                .find(Boolean);
+              if (match) x.symbol = match;
+              if (!unique.has(x.symbol)) unique.set(x.symbol, x);
+            }
+            result.items = [...unique.values()];
+          }
           const order = result.order || result.items.map((x) => x.symbol);
           const desired = new Set(order);
-          const existing = target.items.filter((x) => desired.has(x.symbol)).length;
+          const desiredExisting = new Set(
+            target.items.filter((x) => desired.has(x.symbol)).map((x) => x.symbol),
+          );
+          const existing = desiredExisting.size;
           const added = order.length - existing;
           const removed = replace ? target.items.filter((x) => !desired.has(x.symbol)) : [];
           const alerts = replace ? target.alerts.filter((a) => !desired.has(a.symbol)).length : 0;
           const notes = [];
           if (table) {
+            if (update || replace)
+              notes.push('כמויות, עלויות ונתונים נוספים מהטבלה יעודכנו גם בניירות קיימים.');
+            else {
+              result.items = result.items.filter((x) => !desiredExisting.has(x.symbol));
+              if (target.items.length) result.openedOn = '';
+            }
             notes.push(
               `${order.length} סימולים נקלטו, ${result.items.filter((x) => x.qty > 0).length} אחזקות. תאריכי קנייה ידועים ל־${result.items.filter((x) => x.purchaseDate).length} ניירות.`,
             );
@@ -165,10 +209,16 @@ function openImport(direct) {
           if (removed.length) notes.push('להסרה: ' + removed.map((x) => securityLabel(x).primary).join(', '));
           if (alerts) notes.push(`גם ${alerts} התראות משויכות יימחקו.`);
           if (replace && result.skipped) notes.push('כדי להחליף את הרשימה יש לתקן תחילה את השורות הלא תקינות.');
-          if (!replace && !table && !added) notes.push('אין ניירות חדשים להוספה.');
+          if (!replace && !update && !added) notes.push('אין ניירות חדשים להוספה.');
           preview.textContent = notes.join('\n');
-          apply.textContent = replace ? 'החלף רשימה' : watch ? 'הוסף לרשימה' : 'הוסף לתיק';
-          apply.disabled = !order.length || (replace ? !!result.skipped : !table && !added);
+          apply.textContent = replace
+            ? 'החלף רשימה'
+            : update
+              ? 'הוסף ועדכן'
+              : watch
+                ? 'הוסף לרשימה'
+                : 'הוסף לתיק';
+          apply.disabled = !order.length || (replace ? !!result.skipped : !update && !added);
           pending = { ...result, order, replace, removed, alerts };
         } catch (err) {
           pending = null;
@@ -239,6 +289,13 @@ function openImport(direct) {
   };
   apply.onclick = () => {
     if (!remoteReady || state !== target || !pending || apply.disabled) return;
+    if (pending.kind === 'merge') {
+      dateMerge.apply(pending);
+      save();
+      close();
+      render();
+      return;
+    }
     if (pending.kind === 'portfolio') {
       restorePortfolio(pending);
       return;

@@ -157,7 +157,7 @@ ${esc((x.history || []).join(', '))}</textarea>
           .map(
             (item, i) =>
               /* HTML */ `<button type="button" class="lookup-result" role="option" data-result="${i}">
-                <strong dir="ltr">${esc(item.symbol)}</strong><span>${esc(item.name)}</span
+                <strong dir="ltr">${marketFlag(item)}${esc(item.symbol)}</strong><span>${esc(item.name)}</span
                 ><small>${esc(item.exchange || '')}</small>
               </button>`,
           )

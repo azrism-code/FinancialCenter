@@ -620,3 +620,11 @@ polyline.neutral {
 .selecting #stockList {
   scroll-margin-top: 60px;
 }
+.market-flag {
+  display: inline-block;
+  vertical-align: baseline;
+  margin-inline-end: 0.3em;
+  border-radius: 2px;
+  box-shadow: 0 0 0 1px rgba(128, 138, 150, 0.35);
+  pointer-events: none;
+}

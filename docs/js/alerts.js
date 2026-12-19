@@ -6,7 +6,7 @@ function alerts() {
         <div>
           <label>מניה</label
           ><select name="symbol" required>
-            ${state.items.map((x) => `<option>${esc(x.symbol)}</option>`).join('')}
+            ${state.items.map((x) => `<option value="${esc(x.symbol)}">${marketEmoji(x)}${esc(x.listingAlias || x.symbol)}</option>`).join('')}
           </select>
         </div>
         <div>
@@ -22,7 +22,7 @@ function alerts() {
         <button class="btn primary" ${state.items.length ? '' : 'disabled'}>הוסף התראה</button>
       </form>
       <p class="note">התראות אלה נבדקות כרגע רק כאשר מזינים מחיר באפליקציה. אין Push או בדיקות ברקע.</p>
-      ${state.alerts.map((a, i) => `<div class="row"><span dir="ltr">${esc(a.symbol)} ${a.direction === 'above' ? '≥' : '≤'} ${money(a.target)}</span><button class="btn" data-delalert="${i}">הסר</button></div>`).join('')}
+      ${state.alerts.map((a, i) => `<div class="row"><span dir="ltr">${marketFlag(state.items.find((x) => x.symbol === a.symbol) || a)}${esc(a.symbol)} ${a.direction === 'above' ? '≥' : '≤'} ${money(a.target)}</span><button class="btn" data-delalert="${i}">הסר</button></div>`).join('')}
     </section>
     <section class="card half">
       <h2>התראות אירועים וסוף יום</h2>

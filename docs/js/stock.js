@@ -156,13 +156,13 @@ function stockSummary(x) {
         ${period === 'day' && x.quoteSource === 'TASE Maya' ? 'קרן נאמנות · שער פדיון יומי, ללא מסחר תוך יומי' : period === 'day' && x.quoteSource === 'TASE' ? 'בורסת ת״א · גרף סגירות יומי; השער הראשי מושהה' : period === 'day' ? `מסחר רגיל · ${esc(x.intradaySessionDate || '')} · שעות ${esc(x.exchangeTimezone || 'הבורסה')} · ${esc(x.intradaySource || '')}` : x.historySource ? `מחירי סגירה יומיים · ${esc(x.historySource)}` : 'גרף יופיע לאחר טעינת היסטוריה.'}
       </p>
     </section>
-    ${state.kind !== 'watchlist' && holding(x) ? `<section class="card wide"><h2>האחזקה שלי</h2>${dataRow('שווי אחזקה', holdingMoney(x, value(x)))}${holdingChange(x)}${purchaseInfo(x)}</section>` : ''}`;
+    ${state.kind !== 'watchlist' && holding(x) ? `<section class="card wide"><h2>האחזקה שלי</h2>${dataRow('שווי אחזקה', holdingMoney(x, value(x)))}${holdingChange(x)}${purchaseInfo(x)}</section>` : x.purchaseDate ? `<section class="card wide">${dataRow('תאריך קנייה', displayDay(x.purchaseDate))}</section>` : ''}`;
 }
 function stockAnalysis(x) {
   return `<section class="card wide"><h2>ניתוח מחירים</h2>${technical(x)}<p class="note">חישוב טכני פשוט על בסיס סגירות; אין המלצות אנליסטים או מחירי יעד מאומתים.</p></section>`;
 }
 function stockSources(x) {
-  if (/^\d{6,8}$/.test(x.symbol) || x.quoteSource === 'TASE' || x.quoteSource === 'TASE Maya')
+  if (listings.localNumber(x) || x.quoteSource === 'TASE' || x.quoteSource === 'TASE Maya')
     return /* HTML */ `<section class="card wide">
       <h2>מקור הנייר</h2>
       <p class="note">שערי מניות וקרנות סל מוצגים באתר הבורסה, ושערי קרנות נאמנות מתפרסמים במאיה.</p>
@@ -176,7 +176,7 @@ function stockSources(x) {
         >
       </div>
     </section>`;
-  const root = 'https://finance.yahoo.com/quote/' + encodeURIComponent(x.symbol) + '/';
+  const root = 'https://finance.yahoo.com/quote/' + encodeURIComponent(x.listingAlias || x.symbol) + '/';
   return /* HTML */ `<section class="card wide">
     <h2>חדשות ודוחות</h2>
     <p class="note">מקורות חיצוניים לחדשות, דוחות ותחזיות. המידע אינו נשמר באפליקציה.</p>
@@ -224,7 +224,7 @@ function research() {
         </button>
         <div class="stock-identity">${x ? identity(x, true) : '<h2>פרטי מניה</h2>'}</div>
         <select id="pick" aria-label="בחר מניה" style="max-width:125px">
-          ${state.items.map((y) => `<option value="${esc(y.symbol)}" ${x && y.symbol === x.symbol ? 'selected' : ''}>${esc(securityLabel(y).primary)}</option>`).join('')}
+          ${state.items.map((y) => `<option value="${esc(y.symbol)}" ${x && y.symbol === x.symbol ? 'selected' : ''}>${marketEmoji(y)}${esc(securityLabel(y).primary)}</option>`).join('')}
         </select>
       </div>
       <nav class="stock-tabs" aria-label="פרטי מניה">

@@ -41,6 +41,7 @@ await page.locator('#backToPortfolio').click();
 await page.locator('#settings').click();await page.locator('#import').click();
 await page.setInputFiles('#csvfile',{name:'portfolio.csv',mimeType:'text/csv',buffer:Buffer.from('Symbol,Current Price,Quantity,Purchase Price,Date\nUPS,95.65,36,113.25,23/09/2026')});
 await page.waitForFunction(()=>document.querySelector('#preview')?.textContent.includes('1 סימולים'));
+await page.selectOption('#importTarget','update');
 await page.locator('#apply').click();
 assert.equal(await page.evaluate(()=>window.lastSaved.portfolios[0].items.find(x=>x.symbol==='UPS').price),92.05);
 assert.equal(await page.evaluate(()=>window.lastSaved.portfolios[0].items.find(x=>x.symbol==='UPS').qty),36);

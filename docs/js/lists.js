@@ -3,6 +3,7 @@ function sortableValue(x) {
 }
 const localNumber = listings.localNumber;
 function securityLabel(x) {
+  if (x.listingAlias) return { primary: x.listingAlias, secondary: x.name || x.symbol };
   const number = localNumber(x);
   const local = number || /\.TA$/i.test(x.symbol);
   const name = (x.name || '').trim();
@@ -10,10 +11,23 @@ function securityLabel(x) {
     return { primary: name, secondary: number || x.symbol };
   return { primary: x.symbol, secondary: name === x.symbol ? '' : name };
 }
+function marketFlag(x) {
+  const code = listings.country(x);
+  if (!code) return '';
+  const label = code === 'IL' ? 'בורסה בישראל' : 'בורסה בארה״ב';
+  const flag =
+    code === 'IL'
+      ? '<path stroke="#1255ad" stroke-width="3" d="M0 3h30M0 17h30"/><path stroke="#1255ad" stroke-width="1.1" fill="none" d="M15 5.4l4 7H11zM15 14.6l4-7H11z"/>'
+      : '<path stroke="#bc2440" stroke-width="1.55" d="M0 .77h30M0 3.85h30M0 6.92h30M0 10h30M0 13.08h30M0 16.15h30M0 19.23h30"/><path fill="#294481" d="M0 0h14v10.8H0z"/><path stroke="white" stroke-dasharray="1.2 1.5" d="M1 2h12M2 4.3h11M1 6.6h12M2 8.9h11"/>';
+  return `<svg role="img" aria-label="${label}" class="market-flag" data-market="${code}" viewBox="0 0 30 20" width="18" height="12"><rect width="30" height="20" fill="white"/>${flag}</svg>`;
+}
+function marketEmoji(x) {
+  return { US: '🇺🇸 ', IL: '🇮🇱 ' }[listings.country(x)] || '';
+}
 function identity(x, detail = false) {
   const { primary, secondary } = securityLabel(x),
     tag = detail ? 'h2' : 'span';
-  return `<${tag} class="symbol" dir="auto">${esc(primary)}</${tag}>${secondary ? `<span class="small security-secondary" dir="auto">${esc(secondary)}</span>` : ''}`;
+  return `<${tag} class="symbol" dir="auto">${marketFlag(x)}${esc(primary)}</${tag}>${secondary ? `<span class="small security-secondary" dir="auto">${esc(secondary)}</span>` : ''}`;
 }
 function orderButtons(index, length, label) {
   return /* HTML */ `<span class="order-buttons"
@@ -107,6 +121,7 @@ function basicList() {
                   >
                   ${identity(x)}
                   ${isHolding(x) && price(x) > 0 ? `<span class="holding-value">שווי <bdi class="number">${holdingMoney(x, value(x))}</bdi></span>` : ''}
+                  ${x.listingAlias ? '<span class="quote-warning">⚠ סימול כפול בתיק</span>' : ''}
                   ${quoteIssue(x) ? `<span class="quote-warning">⚠ ${esc(quoteIssue(x))}</span>` : ''}</span
                 >${reorderMode ? orderButtons(i, items.length, securityLabel(x).primary) : `<span class="row-chart">${miniChart(x)}</span>`}<span
                   class="basic-quote"

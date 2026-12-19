@@ -114,11 +114,23 @@ function parsePortfolioJson(raw) {
       snapshotTotalILS: 0,
     };
   }
+  const migrated = new Map();
   const seen = new Set(),
     items = data.items.map((raw) => {
       const listing = listings.resolve(raw);
       if (!listing) throw Error('חסר סימול מסחר תקין: ' + (raw.name || raw.symbol || ''));
+      // Preserve distinct holdings with an explicit quote alias in a saved backup.
+      if (
+        raw.listingAlias &&
+        raw.listingAlias === listing.symbol &&
+        listing.market === 'US' &&
+        /^\d{6,8}$/.test(raw.symbol)
+      ) {
+        listing.listingAlias = listing.symbol;
+        listing.symbol = String(raw.symbol);
+      }
       const { symbol } = listing;
+      if (raw.symbol && raw.symbol !== symbol) migrated.set(raw.symbol, symbol);
       if (!/^[A-Z0-9^][A-Z0-9.^_-]{0,19}$/.test(symbol) || seen.has(symbol))
         throw Error('סימול כפול או לא תקין: ' + symbol);
       seen.add(symbol);
@@ -150,6 +162,7 @@ function parsePortfolioJson(raw) {
       return item;
     });
   const alerts = (Array.isArray(data.alerts) ? data.alerts : [])
+    .map((a) => (migrated.has(a?.symbol) ? { ...a, symbol: migrated.get(a.symbol) } : a))
     .filter(
       (a) =>
         seen.has(a?.symbol) &&
@@ -178,7 +191,7 @@ function parsePortfolioCsv(raw) {
     const i = exact(...names);
     return i >= 0 ? i : headers.findIndex((h) => names.some((n) => h.includes(n)));
   };
-  const { symbol: si, ticker, number, exchange, currency: ci } = listings.columns(headers);
+  const { symbol: si, ticker, number, exchange, currency: ci, purchaseDate: buy } = listings.columns(headers);
   const ni = find('company name', 'security name', 'name', 'שם'),
     qi = find('quantity', 'shares', 'units', 'כמות'),
     ai = find(
@@ -192,16 +205,6 @@ function parsePortfolioCsv(raw) {
     pi = find('current price', 'market price', 'last price', 'last trade price', 'מחיר אחרון'),
     ti = find('transaction type', 'סוג עסקה'),
     di = exact('price date', 'date', 'תאריך', 'תאריך שער'),
-    buy = exact(
-      'purchase date',
-      'purchasedate',
-      'purchase_date',
-      'trade date',
-      'buy date',
-      'תאריך קנייה',
-      'תאריך קניה',
-      'תאריך רכישה',
-    ),
     opened = exact('portfolio open date', 'openedon', 'portfolio date', 'תאריך פתיחת תיק', 'תאריך פתיחת התיק'),
     lots = exact('purchase lots');
   if (si < 0 && ticker < 0 && number < 0)
@@ -334,13 +337,14 @@ function portfolioSnapshot(p) {
       name: x.name || '',
       currency: valuation.unit(x),
       market: x.market || '',
+      ...(x.listingAlias ? { listingAlias: x.listingAlias } : {}),
       qty: Number(x.qty) || 0,
       avg: Number(x.avg) || 0,
       price: Number(x.price) || 0,
       priceDate: x.quoteSessionDate || x.priceDate || '',
       purchaseDate: x.purchaseDate || '',
       lots: x.lots || [],
-      sourceSecurityNumber: x.sourceSecurityNumber || (/^\d{6,8}$/.test(x.symbol) ? x.symbol : ''),
+      sourceSecurityNumber: listings.localNumber(x),
       history: !x.historySource || x.historySource === 'manual' ? x.history || [] : [],
     })),
   };
@@ -375,7 +379,7 @@ function portfolioCsv(portfolio) {
     const market = held ? (x.qty * x.price) / scale : '',
       gain = held && x.avg > 0;
     rows.push([
-      x.symbol,
+      x.listingAlias || x.symbol,
       x.name,
       x.sourceSecurityNumber,
       x.qty,

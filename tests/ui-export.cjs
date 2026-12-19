@@ -85,6 +85,8 @@ const fs=require('node:fs');
     for(const type of ['Csv','Json']){
       await click('#import');
       await l('#csvfile').setInputFiles({name:'test.'+type.toLowerCase(),mimeType:type==='Csv'?'text/csv':'application/json',buffer:fs.readFileSync(files[type])});
+      await l('#targetChoice').waitFor();
+      if(type==='Csv') await l('#importTarget').selectOption('update');
       await page.waitForFunction(()=>document.querySelector('#preview').textContent.includes('3'));
       await click('#apply');await l('#apply').waitFor({state:'hidden'});
       assert.equal(await page.evaluate(()=>state.items[0].lots[1].purchaseDate),'2024-03-01');

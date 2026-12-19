@@ -33,6 +33,22 @@ const listings = (() => {
       return -1;
     }
     return {
+      purchaseDate: find(
+        'purchase date',
+        'trade date',
+        'buy date',
+        'date purchased',
+        'acquisition date',
+        'תאריך קנייה',
+        'תאריך קניה',
+        'תאריך רכישה',
+        'תאריך הקנייה',
+        'תאריך הקניה',
+        'תאריך הרכישה',
+        'ת. קניה',
+        'ת. קנייה',
+        'ת. רכישה',
+      ),
       ticker: find('ticker', 'סימול בורסה', 'סימול נייר', 'סימול מניה', 'טיקר'),
       symbol: find('symbol', 'סימול', 'סימבול', 'סמל נייר'),
       number: find(
@@ -68,29 +84,94 @@ const listings = (() => {
         'currency',
         'מטבע',
       ),
-      name: find('security name', 'company name', 'name', 'שם נייר', 'שם הנייר', 'שם המניה', 'שם ני"ע', 'שם'),
+      name: find(
+        'security name',
+        'company name',
+        'name',
+        'שם נייר',
+        'שם הנייר',
+        'שם נייר ערך',
+        'שם נייר הערך',
+        'שם ני"ע לועזי',
+        'שם המניה',
+        'שם ני"ע',
+        'שם',
+      ),
     };
+  }
+  function ticker(value) {
+    return clean(value)
+      .replace(/^(NASDAQ|NYSE|AMEX|NYSEARCA)\s*:\s*/, '')
+      .replace(/(?:\.US|\s+US(?:\s+EQUITY)?)$/, '')
+      .replace(/^(BRK|BF)\.([AB])$/, '$1-$2');
+  }
+  function country(x) {
+    const explicit = venue(x.exchange) || venue(x.market);
+    if (explicit) return explicit;
+    const sym = ticker(x.listingAlias || x.symbol);
+    if (/\.TA$/.test(sym) || localNumber(x)) return 'IL';
+    if (/\.[A-Z]+$/.test(sym)) return '';
+    if (['ILS', 'ILA'].includes(currency(x.currency))) return 'IL';
+    return /^[A-Z][A-Z0-9-]*$/.test(sym) ? 'US' : '';
+  }
+  function keys(x) {
+    const region = country(x);
+    const id = region === 'IL' && localNumber(x);
+    const sym = ticker(x.listingAlias || x.symbol);
+    return [...new Set([region + ':' + sym, ...(id ? ['IL:' + id] : [])])];
+  }
+  // Some broker exports place a US ticker in the security name and put
+  // a numeric reference in the symbol field. Accept only a complete token.
+  const usSymbols = new Set(['XPEV', 'NVDA', 'RGTI']);
+  function brokerTicker(record) {
+    if (
+      venue(record.exchange) === 'IL' ||
+      /\.TA$/i.test(record.symbol) ||
+      (/^TASE/.test(record.quoteSource || '') && !usSymbols.has(clean(record.symbol)))
+    )
+      return '';
+    const id = clean(record.sourceSecurityNumber || record.securityNumber || record.symbol);
+    const us = venue(record.exchange) === 'US' || currency(record.currency) === 'USD';
+    const brokerNumber = /^6\d{6,7}$/.test(id);
+    const names = [record.ticker, record.symbol, record.name].map(clean);
+    for (const name of names) {
+      if (usSymbols.has(name)) return name;
+      if (/^(XPENG|אקספנג)(?:[\s.-]+(?:INC|ADR|ADS|CLASS A))*\.?$/.test(name)) return 'XPEV';
+      // A domestic fund may mention a US company or index in its name.
+      if (!us && !brokerNumber && number.test(id)) continue;
+      const candidates = [
+        name.match(/^([A-Z][A-Z0-9.-]{0,8})\s*\(.+\)$/)?.[1],
+        name.match(/^\(.+\)\s*([A-Z][A-Z0-9.-]{0,8})$/)?.[1],
+        name.match(/^.+?\s*\(([A-Z][A-Z0-9.-]{0,8})\)$/)?.[1],
+        name.match(/^\(([A-Z][A-Z0-9.-]{0,8})\)\s*.+$/)?.[1],
+      ]
+        .filter(Boolean)
+        .map(ticker);
+      const known = candidates.find((s) => usSymbols.has(s));
+      if (known) return known;
+      const eligible = candidates.filter(
+        (s) =>
+          /^[A-Z][A-Z0-9-]{0,5}$/.test(s) &&
+          !['ADR', 'ADS', 'USD', 'ETF', 'INC', 'LTD', 'TASE', 'ILS'].includes(s),
+      );
+      if ((us || brokerNumber) && eligible.length === 1) return eligible[0];
+    }
+    return '';
   }
   function resolve(record) {
     const exchange = venue(record.exchange) || venue(record.market);
     const unit = currency(record.currency);
     const source = clean(record.sourceSecurityNumber || record.securityNumber);
-    const name = clean(record.name);
-    const raw = [record.ticker, record.symbol].map(clean).filter(Boolean);
+    const raw = [record.listingAlias, record.ticker, record.symbol].map(ticker).filter(Boolean);
     let symbol = raw.find((s) => valid.test(s) && /[A-Z]/.test(s)) || raw.find((s) => number.test(s)) || source;
-    // Some broker files supply only the ADR name and an internal number.
-    const xpeng = /^(XPENG|אקספנג)(?:\s+(?:INC\.?|ADR|ADS|CLASS A|\(XPEV\)|XPEV))*$/.test(name);
-    if (
-      xpeng &&
-      (!symbol || number.test(symbol)) &&
-      exchange !== 'IL' &&
-      (!record.exchange || exchange === 'US')
-    )
-      symbol = 'XPEV';
+    const embedded = brokerTicker(record);
+    if (embedded && (!symbol || number.test(symbol))) symbol = embedded;
+    const brokerUS = embedded && symbol === embedded;
     if (!valid.test(symbol) || (/^\d+$/.test(symbol) && !number.test(symbol))) return null;
     const numeric = number.test(symbol);
     const telAviv = /\.TA$/.test(symbol);
-    const us = exchange === 'US' || (!exchange && !telAviv && (unit === 'USD' || symbol === 'XPEV'));
+    const us =
+      brokerUS || exchange === 'US' || (!exchange && !telAviv && (unit === 'USD' || symbol === 'XPEV'));
     // A numeric US broker reference cannot be looked up as a Tel Aviv instrument.
     if (us && numeric) return null;
     const local = !us && (numeric || telAviv || exchange === 'IL' || unit === 'ILS' || unit === 'ILA');
@@ -114,7 +195,7 @@ const listings = (() => {
   function repair(portfolio) {
     let changed = false;
     for (const x of portfolio.items) {
-      if (x.market === 'IL' || /\.TA$/i.test(x.symbol)) continue;
+      if ((x.market === 'IL' && !brokerTicker(x)) || /\.TA$/i.test(x.symbol)) continue;
       const oldSymbol = x.symbol;
       const hasNumber = number.test(x.sourceSecurityNumber) || number.test(oldSymbol);
       if (!hasNumber) continue;
@@ -129,14 +210,20 @@ const listings = (() => {
         x.market === 'US' ||
         venue(x.exchange) === 'US' ||
         x.currency === 'USD' ||
-        ticker === 'XPEV' ||
+        brokerTicker(x) ||
         !x.currency;
       const result = resolve({ ...x, currency: oldDefault ? 'USD' : x.currency });
       if (!result || result.market !== 'US' || (!explicitUS && !oldDefault && result.symbol === oldSymbol))
         continue;
-      if (result.symbol !== oldSymbol && portfolio.items.some((y) => y.symbol === result.symbol)) continue;
+      if (result.symbol !== oldSymbol && portfolio.items.some((y) => clean(y.symbol) === result.symbol)) {
+        // Preserve both records when they could represent distinct purchases.
+        // Use a quote alias so the broker reference never goes to TASE.
+        if (x.listingAlias === result.symbol && x.market === 'US' && x.currency === 'USD') continue;
+        x.listingAlias = result.symbol;
+        result.symbol = oldSymbol;
+      } else delete x.listingAlias;
       if (x.currency !== 'USD' || /^TASE/.test(x.quoteSource || '') || /^TASE/.test(x.historySource || '')) {
-        if (/^TASE/.test(x.quoteSource || '') || x.currency === 'ILA') {
+        if (/^TASE/.test(x.quoteSource || '') || ['ILA', 'ILS'].includes(x.currency)) {
           x.price = 0;
           x.priceDate = '';
         }
@@ -166,5 +253,5 @@ const listings = (() => {
     }
     return changed;
   }
-  return { columns, resolve, localNumber, repair, currency };
+  return { columns, resolve, localNumber, repair, currency, country, keys };
 })();
